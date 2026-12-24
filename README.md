@@ -6,6 +6,7 @@ Classifies Malay, English and code-mixed comments as negative, neutral or positi
 |---|---|
 | `notebooks/02_malay_english_baseline.ipynb` | Data preparation, baseline and two controlled experiments |
 | `notebooks/03_final_test.ipynb` | One-time test evaluation of the chosen model |
+| `notebooks/04_improve_model.ipynb` | Later attempt to improve the model by cross-validation. No gain, so the model did not change |
 | `results/figures/` | Charts from the training run |
 | `app/` | Streamlit application and its tests. **Start with `app/README.md`** |
 | `download_data.py` | Downloads the dataset into `data/` (the notebooks also download it themselves) |

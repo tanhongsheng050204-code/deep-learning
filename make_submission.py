@@ -5,7 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 FILES = ["README.md", "download_data.py", "notebooks/02_malay_english_baseline.ipynb",
-         "notebooks/03_final_test.ipynb"]
+         "notebooks/03_final_test.ipynb", "notebooks/04_improve_model.ipynb"]
 with_model = "--with-model" in sys.argv
 
 paths = [ROOT / name for name in FILES]
