@@ -35,7 +35,7 @@ def test_csv_saved_by_older_excel():
 @pytest.mark.parametrize("data, message", [
     (b"", "empty"), (b"comment\n", "no rows"), (b'a,b\n1,2\n1,2,3,4\n', "CSV"),
     (b"\x89PNG\r\n\x1a\n\x00\x81\x8d", "CSV"),
-    (b"comment\n" + b"ok\n" * 1001, "1,001 rows"),
+    (b"comment\n" + b"ok\n" * 1001, "limit is 1,000"),
 ])
 def test_bad_files_are_explained(data, message):
     with pytest.raises(InputError, match=message):
@@ -45,3 +45,11 @@ def test_bad_files_are_explained(data, message):
 def test_comment_column_is_guessed():
     assert guess_comment_column(["id", "Comment"]) == 1
     assert guess_comment_column(["id", "other"]) == 0
+
+
+def test_oversized_tables_are_rejected():
+    with pytest.raises(InputError, match="too many rows"):
+        read_csv(b"comment\n" + b"banjir\n" * 1001)
+    assert len(read_csv(b"comment\n" + b"banjir\n" * 1000)) == 1000
+    with pytest.raises(InputError, match="columns"):
+        read_csv(b"," * 5_000_000 + b"\nbanjir\n")

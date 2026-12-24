@@ -190,7 +190,8 @@ def many_comments(model):
 
     column = st.selectbox("Which column holds the comments?", table.columns,
                           index=guess_comment_column(table.columns))
-    st.caption(f"First comment: {str(table[column].iloc[0])[:150] or '(empty)'}")
+    # st.text, not st.caption: an uploaded comment must not be shown as Markdown links or images.
+    st.text(f"First comment: {str(table[column].iloc[0])[:150] or '(empty)'}")
     source = (upload.file_id, column)
     if st.button(f"Check {len(table):,} comments", type="primary"):
         st.session_state.table = (source, classify_table(model, table[column]))

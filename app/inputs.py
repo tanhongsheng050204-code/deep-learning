@@ -8,6 +8,7 @@ from preprocessing import clean_text
 
 MAX_CHARACTERS = 2000
 MAX_ROWS = 1000
+MAX_COLUMNS = 50
 LIKELY_COLUMNS = ("comment/tweet", "comment", "comments", "text", "tweet", "komen", "content")
 
 
@@ -41,10 +42,14 @@ def read_csv(data):
     """Read uploaded CSV bytes into a table of text, or raise InputError."""
     if not data.strip():
         raise InputError("This file is empty.")
+    # Checked before parsing, so that an oversized table cannot use up the server's memory.
+    if data.lstrip().split(b"\n", 1)[0].count(b",") >= MAX_COLUMNS:
+        raise InputError(f"This file has more than {MAX_COLUMNS} columns. Keep only the column with "
+                         "the comments.")
     for encoding in ("utf-8-sig", "cp1252"):
         try:
             table = pd.read_csv(io.BytesIO(data), dtype=str, encoding=encoding,
-                                keep_default_na=False)
+                                keep_default_na=False, nrows=MAX_ROWS + 1)
             break
         except UnicodeDecodeError:
             continue
@@ -57,7 +62,7 @@ def read_csv(data):
     if table.empty:
         raise InputError("This file has column names but no rows.")
     if len(table) > MAX_ROWS:
-        raise InputError(f"This file has {len(table):,} rows. The limit is {MAX_ROWS:,}, "
+        raise InputError(f"This file has too many rows. The limit is {MAX_ROWS:,}, "
                          "so split it into smaller files.")
     return table
 
