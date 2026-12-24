@@ -10,6 +10,9 @@ Classifies Malay, English and code-mixed comments as negative, neutral or positi
 | `app/` | Streamlit application and its tests. **Start with `app/README.md`** |
 | `download_data.py` | Downloads the dataset into `data/` (the notebooks also download it themselves) |
 
+## Try it online
+https://malay-english-sentiment.streamlit.app (wakes up in a few minutes if nobody has used it for 12 hours)
+
 ## Trained model
 https://huggingface.co/ttanhs/malay-english-sentiment (public, no login needed)
 
