@@ -58,6 +58,7 @@ def test_oversized_tables_are_rejected():
     b"comment\rbanjir\r" + b"," * 1000 + b"\r",   # old Mac line endings
     b'"a\nb"' + b"," * 1000 + b"\nbanjir\n",      # line break inside quotes
     b"comment\nbanjir\n" + b"," * 1000 + b"\n",   # wide row further down
+    b"\n" * 1100 + b"," * 1000 + b"\nbanjir\n",   # wide header after many blank lines
 ])
 def test_too_many_columns_is_rejected(data):
     with pytest.raises(InputError, match="columns"):

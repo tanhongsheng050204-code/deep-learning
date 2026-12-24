@@ -1,7 +1,6 @@
 """Checks on what the user typed or uploaded, before it reaches the model."""
 import csv
 import io
-import itertools
 import unicodedata
 
 import pandas as pd
@@ -54,7 +53,7 @@ def read_csv(data):
                              "CSV UTF-8.") from None
     try:
         # Every row is checked before the table is built, so an oversized one cannot use up memory.
-        for row in itertools.islice(csv.reader(io.StringIO(text, newline="")), MAX_ROWS + 2):
+        for row in csv.reader(io.StringIO(text, newline="")):
             if len(row) > MAX_COLUMNS:
                 raise InputError(f"This file has more than {MAX_COLUMNS} columns. Keep only the "
                                  "column with the comments.")
