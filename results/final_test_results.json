@@ -1,0 +1,11 @@
+{
+  "model": "tweet_model",
+  "reason": "Best validation macro-F1, and the 95% interval for its gain over the baseline excludes 0",
+  "comments": 816,
+  "accuracy": 0.6985294117647058,
+  "macro_f1": 0.6981127685131682,
+  "macro_f1_interval": [
+    0.6569009850716164,
+    0.7253268460641504
+  ]
+}

@@ -1,0 +1,13 @@
+# Too large for GitHub, or downloaded by the scripts
+model/
+data/
+*.zip
+
+# Private settings
+secrets.toml
+
+# Temporary files
+__pycache__/
+.pytest_cache/
+.ipynb_checkpoints/
+*venv/
