@@ -27,4 +27,4 @@ if '"outputs": []' in (ROOT / FILES[3]).read_text(encoding="utf-8") and \
         '"execution_count": 1' not in (ROOT / FILES[3]).read_text(encoding="utf-8"):
     print("NOTE: 03_final_test.ipynb has not been run. Replace it with your finished copy from Colab.")
 if not with_model:
-    print("NOTE: the model is not included. Put a working download link in README.md, or use --with-model.")
+    print("NOTE: the model is not included. README.md links to it, or use --with-model.")

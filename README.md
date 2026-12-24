@@ -11,9 +11,16 @@ Classifies Malay, English and code-mixed comments as negative, neutral or positi
 | `download_data.py` | Downloads the dataset into `data/` (the notebooks also download it themselves) |
 
 ## Trained model
-Download link: TO BE ADDED BY THE GROUP (must open without a login)
+https://huggingface.co/ttanhs/malay-english-sentiment (public, no login needed)
 
-Unzip it here so that `model/config.json` exists. To rebuild the model instead, run notebook 02 on a
+After installing the app's packages (see `app/README.md`), run this from the project folder to download it
+into `model/` (1.1 GB):
+
+```powershell
+& "$HOME\sentiment-venv\Scripts\hf" download ttanhs/malay-english-sentiment --local-dir model
+```
+
+To rebuild the model instead, run notebook 02 on a
 Colab GPU, then notebook 03. The training run took about 6 minutes on a T4. It used Python 3.13.18,
 torch 2.14.1, transformers 5.24.1, scikit-learn 1.6.1, pandas 2.2.3 and numpy 2.4.6. Other
 scikit-learn versions can split the data differently, which changes the scores.

@@ -13,8 +13,8 @@ python -m venv "$HOME\sentiment-venv"
 ```
 
 ## Add the trained model
-1. Download `final_model.zip` from the link in the main `README.md`.
-2. Unzip it in the project folder, next to `app`, so that `model/config.json` exists.
+Run the download command in the main `README.md`. The files go into `model/`, next to `app`, so that
+`model/config.json` exists.
 
 It must contain `config.json`, `model.safetensors`, `tokenizer.json`, `tokenizer_config.json`,
 `results.json` and `preprocessing.py`.
@@ -28,17 +28,16 @@ The app opens at http://localhost:8501. Press Ctrl+C to stop it. `--server.addre
 only your computer can open it.
 
 ## Host it on Streamlit Community Cloud
-1. On Hugging Face, create a public **model** repository and upload the files from inside the `model`
-   folder. They must sit at the top level, not in a subfolder or a ZIP.
-2. On https://share.streamlit.io, choose **Create app** and select this GitHub repository, its branch and
+1. On https://share.streamlit.io, choose **Create app** and select this GitHub repository, its branch and
    the file `app/app.py`.
-3. Open **Advanced settings**, choose Python 3.14, and enter this under **Secrets**:
+2. Open **Advanced settings**, choose Python 3.14, and enter this under **Secrets**:
    ```toml
-   MODEL_REPO = "your-hugging-face-name/your-model-name"
+   MODEL_REPO = "ttanhs/malay-english-sentiment"
    ```
-4. Deploy. The first start downloads the 1.1 GB model.
+3. Deploy. The first start downloads the 1.1 GB model.
 
-For a private model, also add `HF_TOKEN` with a read-only Hugging Face token. Never put it in a file in
+To use another model, upload the files from inside `model/` to the top level of a Hugging Face model
+repository and change `MODEL_REPO`. If it is private, also add `HF_TOKEN` with a read-only Hugging Face token. Never put it in a file in
 this repository.
 
 ## Test
