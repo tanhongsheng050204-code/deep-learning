@@ -1,0 +1,21 @@
+[theme]
+base = "light"
+primaryColor = "#12403c"
+backgroundColor = "#f7f6f1"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#171a17"
+borderColor = "#d9d7cd"
+baseRadius = "14px"
+showWidgetBorder = true
+font = "'DM Sans':https://fonts.googleapis.com/css2?family=DM+Sans:wght@400..700&display=swap, sans-serif"
+headingFont = "'Anton':https://fonts.googleapis.com/css2?family=Anton&display=swap, Impact, sans-serif"
+headingFontWeights = [400, 400, 400, 400, 400, 400]
+
+[client]
+toolbarMode = "minimal"
+
+[server]
+maxUploadSize = 10
+
+[browser]
+gatherUsageStats = false
