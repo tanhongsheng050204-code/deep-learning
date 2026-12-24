@@ -15,7 +15,7 @@ headingFontWeights = [400, 400, 400, 400, 400, 400]
 toolbarMode = "minimal"
 
 [server]
-maxUploadSize = 10
+maxUploadSize = 3  # MB, enough for 1,000 comments of the longest length
 
 [browser]
 gatherUsageStats = false

@@ -51,5 +51,19 @@ def test_oversized_tables_are_rejected():
     with pytest.raises(InputError, match="too many rows"):
         read_csv(b"comment\n" + b"banjir\n" * 1001)
     assert len(read_csv(b"comment\n" + b"banjir\n" * 1000)) == 1000
+
+
+@pytest.mark.parametrize("data", [
+    b"," * 3_000_000 + b"\nbanjir\n",             # wide header
+    b"comment\rbanjir\r" + b"," * 1000 + b"\r",   # old Mac line endings
+    b'"a\nb"' + b"," * 1000 + b"\nbanjir\n",      # line break inside quotes
+    b"comment\nbanjir\n" + b"," * 1000 + b"\n",   # wide row further down
+])
+def test_too_many_columns_is_rejected(data):
     with pytest.raises(InputError, match="columns"):
-        read_csv(b"," * 5_000_000 + b"\nbanjir\n")
+        read_csv(data)
+
+
+def test_line_breaks_and_commas_inside_a_comment_are_kept():
+    comment = "banjir, teruk\nsangat" + "," * 60
+    assert read_csv(f'id,comment\n1,"{comment}"\n'.encode())["comment"][0] == comment

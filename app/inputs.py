@@ -1,5 +1,7 @@
 """Checks on what the user typed or uploaded, before it reaches the model."""
+import csv
 import io
+import itertools
 import unicodedata
 
 import pandas as pd
@@ -42,23 +44,25 @@ def read_csv(data):
     """Read uploaded CSV bytes into a table of text, or raise InputError."""
     if not data.strip():
         raise InputError("This file is empty.")
-    # Checked before parsing, so that an oversized table cannot use up the server's memory.
-    if data.lstrip().split(b"\n", 1)[0].count(b",") >= MAX_COLUMNS:
-        raise InputError(f"This file has more than {MAX_COLUMNS} columns. Keep only the column with "
-                         "the comments.")
-    for encoding in ("utf-8-sig", "cp1252"):
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
         try:
-            table = pd.read_csv(io.BytesIO(data), dtype=str, encoding=encoding,
-                                keep_default_na=False, nrows=MAX_ROWS + 1)
-            break
+            text = data.decode("cp1252")
         except UnicodeDecodeError:
-            continue
-        except (pd.errors.ParserError, pd.errors.EmptyDataError):
-            raise InputError("This file could not be read as a CSV table. In Excel, use "
-                             "Save As and choose CSV UTF-8.") from None
-    else:
-        raise InputError("This file is not plain text. In Excel, use Save As and choose "
-                         "CSV UTF-8.")
+            raise InputError("This file is not plain text. In Excel, use Save As and choose "
+                             "CSV UTF-8.") from None
+    try:
+        # Every row is checked before the table is built, so an oversized one cannot use up memory.
+        for row in itertools.islice(csv.reader(io.StringIO(text, newline="")), MAX_ROWS + 2):
+            if len(row) > MAX_COLUMNS:
+                raise InputError(f"This file has more than {MAX_COLUMNS} columns. Keep only the "
+                                 "column with the comments.")
+        table = pd.read_csv(io.StringIO(text, newline=""), dtype=str, keep_default_na=False,
+                            nrows=MAX_ROWS + 1)
+    except (csv.Error, pd.errors.ParserError, pd.errors.EmptyDataError):
+        raise InputError("This file could not be read as a CSV table. In Excel, use "
+                         "Save As and choose CSV UTF-8.") from None
     if table.empty:
         raise InputError("This file has column names but no rows.")
     if len(table) > MAX_ROWS:
