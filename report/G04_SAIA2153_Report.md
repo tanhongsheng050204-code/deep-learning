@@ -19,9 +19,9 @@
 | Student Name | Matric Number |
 |---|---|
 | 1. Tan Hong Sheng | A25AI5005 |
-| 2. *(Group Member 2 Name)* | *(Matric No. 2)* |
-| 3. *(Group Member 3 Name)* | *(Matric No. 3)* |
-| 4. *(Group Member 4 Name)* | *(Matric No. 4)* |
+| 2. Lee Ming Xuan | A25AI0030 |
+| 3. Low Tian Le | A25AI0033 |
+| 4. Chuah Shang Loong | A25AI0021 |
 
 ---
 
@@ -340,7 +340,7 @@ We delivered an end-to-end, reproducible, and publicly deployed Malay–English 
 
 ### Appendix B: Declaration of AI Usage
 
-We, Group G04 — Tan Hong Sheng (`A25AI5005`) and teammates *(fill in remaining names and matric numbers)* — hereby declare our use of artificial intelligence tools during the completion of the SAIA 2153 Deep Learning Group Project (Section 03) in accordance with the UTM Faculty of Artificial Intelligence AI Usage and Academic Integrity Policy:
+We, Group G04 — Tan Hong Sheng (`A25AI5005`), Lee Ming Xuan (`A25AI0030`), Low Tian Le (`A25AI0033`), and Chuah Shang Loong (`A25AI0021`) — hereby declare our use of artificial intelligence tools during the completion of the SAIA 2153 Deep Learning Group Project (Section 03) in accordance with the UTM Faculty of Artificial Intelligence AI Usage and Academic Integrity Policy:
 - **AI Tools Used:** Antigravity AI Assistant and AI coding assistants were used strictly as technical and editorial support tools for code structuring, test authoring, CI setup, diagram rendering, formatting, and language editing.
 - **Scope of AI Assistance:** Assisted in structuring reproducible PyTorch/Transformers notebooks, drafting defensive validation and unit tests for the Streamlit app, generating the pipeline architecture diagram, capturing live deployment screenshots, and formatting the report in the UTM template with IEEE references.
 - **Authors' Own Work and Verification:** All group members take full responsibility for the final submission. We independently executed all training, cross-validation, and test-evaluation notebooks on Google Colab GPU, verified data integrity and zero-leakage splits, published the model to Hugging Face, deployed and tested the live Streamlit app, verified passing CI tests, and reviewed and finalized all analytical discussions.
@@ -351,9 +351,9 @@ We, Group G04 — Tan Hong Sheng (`A25AI5005`) and teammates *(fill in remaining
 | Member Name | Matric Number | Contribution |
 |---|---|---|
 | Tan Hong Sheng | A25AI5005 | Led repository architecture, Zenodo dataset acquisition & MD5 verification, Colab GPU execution of Notebooks 02–04, Hugging Face model publishing, Streamlit Cloud deployment, unit tests, and GitHub Actions CI. |
-| *(Group Member 2 Name)* | *(Matric No. 2)* | *(Fill in specific contributions)* |
-| *(Group Member 3 Name)* | *(Matric No. 3)* | *(Fill in specific contributions)* |
-| *(Group Member 4 Name)* | *(Matric No. 4)* | *(Fill in specific contributions)* |
+| Lee Ming Xuan | A25AI0030 | Led experimental result interpretation and technical report writing, including literature review and IEEE referencing, real-world deployment risk and mitigation analysis, confusion-matrix and learning-curve diagnostics, and qualitative error analysis. |
+| Low Tian Le | A25AI0033 | Conducted exploratory data analysis (class, language, sarcasm, and comment-length distributions), verified preprocessing parity and post-grouped data-leakage boundaries, reviewed Round 1 and Round 2 bootstrap confidence intervals, and audited high-confidence sarcasm failure cases. |
+| Chuah Shang Loong | A25AI0021 | Supported Streamlit application usability and edge-case testing (single-comment XAI word highlighting, batch CSV validation, non-Latin and security edge cases), verified live Hugging Face model integration and About-tab test metrics, and assisted with final report formatting and submission packaging. |
 
 ### Appendix D: Dataset Attribution, Pinned Model Checkpoints, and Environment
 
