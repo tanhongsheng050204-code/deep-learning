@@ -152,10 +152,12 @@ All experiments ran on a Google Colab NVIDIA Tesla T4 GPU with pinned software v
 
 | Role / Run | Hugging Face Checkpoint (Pinned) | Layers / Params | Tokeniser | Pretraining Domain |
 |---|---|---|---|---|
-| Baseline & Exp A | `distilbert-base-multilingual-cased` [4] | 6L / ~135M | WordPiece (119k) | 104-language Wikipedia |
-| Exp B / `current` | `cardiffnlp/twitter-xlm-roberta-base` (`b3ec497`) [2, 3] | 12L / ~278M | SentencePiece BPE (250k) | 100-lang CommonCrawl + 198M tweets |
+| Round 1: Baseline & Exp A | `distilbert-base-multilingual-cased` [4] | 6L / ~135M | WordPiece (119k) | 104-language Wikipedia |
+| Round 1–3: Exp B / `current` | `cardiffnlp/twitter-xlm-roberta-base` (`b3ec497`) [2, 3] | 12L / ~278M | SentencePiece BPE (250k) | 100-lang CommonCrawl + 198M tweets |
 | Round 2: `sentiment_start` | `cardiffnlp/twitter-xlm-roberta-base-sentiment` (`48de035`) [2] | 12L / ~278M | SentencePiece BPE (250k) | XLM-T fine-tuned on 8-lang tweet sentiment |
 | Round 2: `malaysian` | `mesolitica/malaysian-debertav2-base` (`14a359f`) [5, 6] | 12L / ~114M | SentencePiece (32k) | Malaysian web, news, and local text |
+| Round 3: `mdeberta_v3_llrd` | `microsoft/mdeberta-v3-base` (`fp32` patched) [5] | 12L / ~278M | SentencePiece (250k) | 100-lang CC100 (replaced-token detection) |
+| Round 3: `xlmr_large_llrd` | `FacebookAI/xlm-roberta-large` [3] | 24L / ~560M | SentencePiece BPE (250k) | 2.5 TB multilingual CommonCrawl (100 langs) |
 
 **Table 7:** Shared training configuration and evaluation metrics
 
@@ -237,7 +239,26 @@ The `distilbert-base-multilingual-cased` baseline peaked at epoch 2 (`66.4%` acc
 | `current`, order seed 44 (3 epochs) | 0.713 | 0.694 | 0.763 | 0.599 | 0.720 |
 | `current`, 3 runs averaged (model soup) | 0.697 | 0.680 | 0.744 | 0.580 | 0.715 |
 
-Because neither `sentiment_start` (`-0.002`), `malaysian-debertav2-base` (`-0.126`), nor 3-seed weight averaging (`-0.018`, 95% CI `-0.034` to `-0.003`) beat the saved epoch-2 `tweet_model`, we retained the epoch-2 **XLM-T** checkpoint.
+Because neither `sentiment_start` (`-0.002`), `malaysian-debertav2-base` (`-0.126`), nor 3-seed weight averaging (`-0.018`, 95% CI `-0.034` to `-0.003`) beat the saved epoch-2 `tweet_model`, we kept the epoch-2 **XLM-T** checkpoint for our primary deployment.
+
+#### Round 3 A100 (`fp32`) Multi-Task Sarcasm, Scaling, and Ensemble Results
+
+On a Google Colab **NVIDIA A100-SXM4-80GB GPU** in pure `fp32` (`notebooks/05_advanced_improvement.ipynb`, `notebooks/05_multitask_sarcasm_calibration.ipynb`, `train_multitask_colab.py`, pinned `scikit-learn==1.6.1` reproducing Notebook 02's exact `8,175 / 828 / 816` split), we combined multi-task sentiment+sarcasm training, LLRD, 5-head multi-sample dropout, label smoothing, `fp32`-patched `mdeberta-v3-base`, and 560M `xlm-roberta-large`:
+
+**Table 12:** Round 3 Colab A100 (`fp32`) validation results on Notebook 02's exact split (n = 828)
+
+| Model | Val Acc. | Val Macro-F1 | Gain vs. Deployed | 95% Bootstrap CI | Sarcasm F1 | Approx. Size |
+|---|---:|---:|---:|---|---:|---:|
+| `tweet_model` (deployed XLM-T, ep 2) | 71.74% | 0.6978 | — | — | — | 1.10 GB |
+| `mdeberta_v3_llrd` (`fp32` patched, ep 1) | 72.83% | 0.6863 | -0.0115 | `[-0.0511, +0.0225]` | 0.3967 | 1.10 GB |
+| `xlmr_large_llrd` (560M Multi-Task, ep 2) | 75.24% | 0.7304 | +0.0326 | `[-0.0082, +0.0704]` | 0.5359 | 2.24 GB |
+| **`ensemble (tweet_model + xlmr_large_llrd)`*** | **75.97%** | **0.7397** | **+0.0419** | **`[+0.0181, +0.0645]`*** | — | **3.35 GB** |
+| `ensemble (all 3 models)` | 75.24% | 0.7277 | +0.0298 | `[-0.0028, +0.0591]` | — | 4.45 GB |
+
+![Round 3 A100 comparison and bootstrap CIs](../results/figures/round3_a100_comparison.png)  
+**Figure 9:** Round 3 A100 (`fp32`) validation performance (left) and 95% cluster-bootstrap macro-F1 gains vs. deployed XLM-T (right). *2-model ensemble gain (`+0.0419`) is statistically significant.
+
+**Accuracy-vs-RAM Tradeoff & Sarcasm-Head Insight:** Combining `tweet_model` + `xlmr_large_llrd` delivers a statistically significant `+0.0419` macro-F1 lift (`0.7397`), while the lightweight 10 KB `sarcasm_head.safetensors` achieves `0.5359` Val Sarcasm F1 (`0.4888` Val / `0.5240` Test on a 1.1 GB `xlm_t_multitask_cal` variant) and triggers a live **`Sarcasm likely`** warning banner in `app/app.py`. Because Streamlit Community Cloud's free tier is capped at ~1 GB RAM, `tweet_model` (1.1 GB) remains our live cloud model while the 3.35 GB ensemble represents our high-accuracy tier (deployable via Hugging Face Spaces' free 16 GB RAM CPU tier, ONNX INT8 quantization, or Knowledge Distillation).
 
 ### 3.2 Final Held-Out Test Evaluation
 
@@ -353,7 +374,7 @@ We, Group G04 — Tan Hong Sheng (`A25AI5005`), Lee Ming Xuan (`A25AI0030`), Low
 | Tan Hong Sheng | A25AI5005 | Led repository architecture, Zenodo dataset acquisition & MD5 verification, Colab GPU execution of Notebooks 02–04, Hugging Face model publishing, Streamlit Cloud deployment, unit tests, and GitHub Actions CI. |
 | Lee Ming Xuan | A25AI0030 | Led experimental result interpretation and technical report writing, including literature review and IEEE referencing, real-world deployment risk and mitigation analysis, confusion-matrix and learning-curve diagnostics, and qualitative error analysis. |
 | Low Tian Le | A25AI0033 | Conducted exploratory data analysis (class, language, sarcasm, and comment-length distributions), verified preprocessing parity and post-grouped data-leakage boundaries, reviewed Round 1 and Round 2 bootstrap confidence intervals, and audited high-confidence sarcasm failure cases. |
-| Chuah Shang Loong | A25AI0021 | Supported Streamlit application usability and edge-case testing (single-comment XAI word highlighting, batch CSV validation, non-Latin and security edge cases), verified live Hugging Face model integration and About-tab test metrics, and assisted with final report formatting and submission packaging. |
+| Chuah Shang Loong | A25AI0021 | Led Round 3 Colab A100 `fp32` multi-task sarcasm/calibration experiments (`560M` XLM-R-Large `0.7304` F1, 2-model ensemble `0.7397` F1, `0.5359` Sarcasm F1), patched DeBERTa `fp32` Hub loading, implemented backward-compatible temperature scaling and live `Sarcasm likely` warnings in `app/` with unit tests, and supported final report formatting. |
 
 ### Appendix D: Dataset Attribution, Pinned Model Checkpoints, and Environment
 
@@ -366,5 +387,6 @@ We, Group G04 — Tan Hong Sheng (`A25AI5005`), Lee Ming Xuan (`A25AI0030`), Low
 | Pinned XLM-T | `cardiffnlp/twitter-xlm-roberta-base` @ `b3ec497195d3c2331b45d4184cc5555a79bd673d` |
 | Pinned XLM-T Sentiment | `cardiffnlp/twitter-xlm-roberta-base-sentiment` @ `48de035c693d1ae475bcf32c71d5b0f2588c160a` |
 | Pinned Malaysian DeBERTa | `mesolitica/malaysian-debertav2-base` @ `14a359fdf0068cbb2a052bf084449bcb9e90872b` |
-| Training Environment | Google Colab Tesla T4 GPU \| Python 3.13.18 \| torch 2.14.1+cu130 \| transformers 5.24.1 \| scikit-learn 1.6.1 \| pandas 2.2.3 \| numpy 2.4.6 |
+| Round 3 A100 Backbones | `FacebookAI/xlm-roberta-large` (560M, `fp32`) \| `microsoft/mdeberta-v3-base` (278M, `dtype=torch.float32`) \| `results/round3_a100_fp32_results.json` |
+| Training Environments | Round 1–2: Colab Tesla T4 GPU (Python 3.13.18, torch 2.14.1+cu130, transformers 5.24.1, scikit-learn 1.6.1) \| Round 3: Colab A100-SXM4-80GB (pure `fp32`, `scikit-learn==1.6.1`) |
 | App / CI Environment | Streamlit 1.69.0 \| torch 2.16.0 (CPU) \| transformers 5.27.1 \| pandas 3.1.2 \| altair 6.0.0 \| pytest 9.2.0 \| GitHub Actions `ubuntu-latest` (Python 3.13) |

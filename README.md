@@ -41,15 +41,15 @@ M. S. Md Suhaimin and M. H. Ahmad Hijazi, Zenodo, 2024, doi:10.5281/zenodo.11642
 
 ---
 
-## Branch Notes: `feat/round3-multitask-fp32` (For Teammate Review)
+## Round 3 Experiments (Colab A100 `fp32` Multi-Task, Scaling & Ensembling)
 
-This branch explores **Round 3 model improvements** on a **Google Colab A100-80GB GPU in pure `fp32`** while keeping `main` untouched.
+Round 3 evaluated multi-task sentiment+sarcasm learning, LLRD, 5-head multi-sample dropout, temperature scaling, and larger backbones on a **Google Colab NVIDIA A100-SXM4-80GB GPU in pure `fp32`**.
 
-### 1. What Was Done in This Branch
+### 1. Summary of Round 3 Upgrades
 - **Reproduced Notebook 02's exact split (`8,175` train / `828` val / `816` locked test)** without needing Google Drive by pinning `scikit-learn==1.6.1` (verified: deployed `tweet_model` reproduces its exact `0.7174` accuracy and `0.6978` macro-F1 on `val`).
 - **Fixed DeBERTa precision bugs:** `microsoft/mdeberta-v3-base` defaults to `float16` (`Half`) and `mesolitica/malaysian-debertav2-base` defaults to `bfloat16` on Hugging Face Hub, causing dtype crashes/stalling when training in `fp32` or `fp16`. Patched `notebooks/05_advanced_improvement.ipynb` with `dtype=torch.float32`.
 - **Tested Multi-Task Learning (Sentiment + Auxiliary Sarcasm Head), LLRD, 5-head Multi-Sample Dropout, Label Smoothing, and Temperature Scaling** across `twitter-xlm-roberta-base`, `mdeberta-v3-base`, `malaysian-debertav2-base`, and `FacebookAI/xlm-roberta-large` (560M params, 24 layers).
-- **Upgraded `app/` (100% backward-compatible with `main`):**
+- **Upgraded `app/` (100% backward-compatible with the deployed `tweet_model`):**
   - `app/predictor.py` & `app/download.py`: support optional post-hoc `temperature` calibration from `results.json` and optional `sarcasm_head.safetensors` (~10 KB) for live sarcasm probability scoring.
   - `app/app.py`: displays a **`Sarcasm likely`** warning banner in *One comment* and a `sarcasm` column/note in *Many comments* whenever a sarcasm head is present.
   - `app/tests/test_predictor.py`: added unit tests for temperature scaling and optional sarcasm-head loading.
