@@ -4,8 +4,16 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-FILES = ["README.md", "download_data.py", "notebooks/02_malay_english_baseline.ipynb",
-         "notebooks/03_final_test.ipynb", "notebooks/04_improve_model.ipynb"]
+FILES = [
+    "README.md",
+    "download_data.py",
+    "train_multitask_colab.py",
+    "notebooks/02_malay_english_baseline.ipynb",
+    "notebooks/03_final_test.ipynb",
+    "notebooks/04_improve_model.ipynb",
+    "notebooks/05_advanced_improvement.ipynb",
+    "notebooks/05_multitask_sarcasm_calibration.ipynb",
+]
 with_model = "--with-model" in sys.argv
 
 paths = [ROOT / name for name in FILES]
@@ -23,8 +31,8 @@ with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
     for path in paths:
         archive.write(path, path.relative_to(ROOT))
 print(f"{target.name}: {len(paths)} files, {target.stat().st_size / 1e6:.1f} MB")
-if '"outputs": []' in (ROOT / FILES[3]).read_text(encoding="utf-8") and \
-        '"execution_count": 1' not in (ROOT / FILES[3]).read_text(encoding="utf-8"):
+final_nb = (ROOT / "notebooks/03_final_test.ipynb").read_text(encoding="utf-8")
+if '"outputs": []' in final_nb and '"execution_count": 1' not in final_nb:
     print("NOTE: 03_final_test.ipynb has not been run. Replace it with your finished copy from Colab.")
 if not with_model:
     print("NOTE: the model is not included. README.md links to it, or use --with-model.")
