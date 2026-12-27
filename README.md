@@ -8,8 +8,11 @@ Classifies Malay, English and code-mixed comments as negative, neutral or positi
 | `notebooks/03_final_test.ipynb` | One-time test evaluation of the chosen model |
 | `notebooks/04_improve_model.ipynb` | Later attempt to improve the model by cross-validation. No gain, so the model did not change |
 | `results/figures/` | Charts from the training run |
+| `results/final_test_results.json` | Held-out test evaluation metrics for the chosen model |
+| `report/` | Project report in Markdown (`G04_SAIA2153_Report.md`) and Word (`G04_SAIA2153_Report.docx`) |
 | `app/` | Streamlit application and its tests. **Start with `app/README.md`** |
 | `download_data.py` | Downloads the dataset into `data/` (the notebooks also download it themselves) |
+| `make_submission.py` | Packs `G04_source_code.zip` for e-Learning submission (use `--with-model` to include weights) |
 
 ## Try it online
 https://malay-english-sentiment.streamlit.app (wakes up in a few minutes if nobody has used it for 12 hours)

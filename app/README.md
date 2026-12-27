@@ -17,7 +17,8 @@ Run the download command in the main `README.md`. The files go into `model/`, ne
 `model/config.json` exists.
 
 It must contain `config.json`, `model.safetensors`, `tokenizer.json`, `tokenizer_config.json`,
-`results.json` and `preprocessing.py`.
+`results.json`, `preprocessing.py`, and (optionally, for final test scores in the About tab)
+`test_results.json`.
 
 ## Run
 ```powershell
