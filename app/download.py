@@ -1,9 +1,9 @@
 """Fetches the trained model from Hugging Face when the app is hosted online."""
 from huggingface_hub import snapshot_download
 
-from predictor import REQUIRED_FILES, ModelError
+from predictor import REQUIRED_FILES, SARCASM_HEAD_FILE, ModelError
 
-FILES = [*REQUIRED_FILES, "tokenizer_config.json", "test_results.json"]
+FILES = [*REQUIRED_FILES, "tokenizer_config.json", "test_results.json", SARCASM_HEAD_FILE]
 
 
 def download_model(repo, folder, token=None):

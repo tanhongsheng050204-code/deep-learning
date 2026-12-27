@@ -1,0 +1,52 @@
+{
+  "hardware": "Google Colab NVIDIA A100-SXM4-80GB (pure fp32)",
+  "exact_nb02_split_val_n828": {
+    "reproduction_note": "Reproduced Notebook 02 exact split (8,175 train / 828 val / 816 locked test) using scikit-learn==1.6.1",
+    "models": [
+      {
+        "name": "tweet_model (deployed XLM-T, ep 2)",
+        "val_accuracy": 0.7174,
+        "val_macro_f1": 0.6978,
+        "gain_vs_deployed": 0.0,
+        "bootstrap_95_ci": [0.0, 0.0],
+        "approx_size_gb": 1.1
+      },
+      {
+        "name": "mdeberta_v3_llrd (fp32 patched, ep 1)",
+        "val_accuracy": 0.7283,
+        "val_macro_f1": 0.6863,
+        "val_sarcasm_f1": 0.3967,
+        "gain_vs_deployed": -0.0115,
+        "bootstrap_95_ci": [-0.0511, 0.0225],
+        "approx_size_gb": 1.1
+      },
+      {
+        "name": "xlmr_large_llrd (560M Multi-Task, ep 2)",
+        "val_accuracy": 0.7524,
+        "val_macro_f1": 0.7304,
+        "val_sarcasm_f1": 0.5359,
+        "gain_vs_deployed": 0.0326,
+        "bootstrap_95_ci": [-0.0082, 0.0704],
+        "approx_size_gb": 2.24
+      },
+      {
+        "name": "ensemble (tweet_model + xlmr_large_llrd)",
+        "val_accuracy": 0.7597,
+        "val_macro_f1": 0.7397,
+        "gain_vs_deployed": 0.0419,
+        "bootstrap_95_ci": [0.0181, 0.0645],
+        "statistically_significant": true,
+        "approx_size_gb": 3.35
+      },
+      {
+        "name": "ensemble (all 3)",
+        "val_accuracy": 0.7524,
+        "val_macro_f1": 0.7277,
+        "gain_vs_deployed": 0.0298,
+        "bootstrap_95_ci": [-0.0028, 0.0591],
+        "approx_size_gb": 4.45
+      }
+    ]
+  },
+  "deployment_tradeoff": "Streamlit Cloud free tier has ~1 GB RAM (fits tweet_model 1.1 GB safely). Deploying xlmr_large_llrd (2.24 GB) or the 2-model ensemble (~3.35 GB) requires either Hugging Face Spaces (free 16 GB RAM CPU tier), ONNX INT8 quantization, or Knowledge Distillation into XLM-T."
+}

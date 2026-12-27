@@ -35,9 +35,9 @@ class FakeModel:
     def eval(self):
         return self
 
-    def __call__(self, texts):
+    def __call__(self, texts, output_hidden_states=False):
         # Assign higher positive logit when "bagus" is present, negative when "teruk" is present.
-        rows = []
+        rows, hidden = [], []
         for text in texts:
             words = text.lower().split()
             if "bagus" in words:
@@ -46,7 +46,12 @@ class FakeModel:
                 rows.append([2.0, 0.0, -1.0])
             else:
                 rows.append([0.0, 1.0, 0.0])
-        return SimpleNamespace(logits=torch.tensor(rows, dtype=torch.float32))
+            sarc_signal = 1.0 if "wah" in words else -1.0
+            hidden.append([[sarc_signal, 0.0, 0.0, 0.0]])
+        out = SimpleNamespace(logits=torch.tensor(rows, dtype=torch.float32))
+        if output_hidden_states:
+            out.hidden_states = (torch.tensor(hidden, dtype=torch.float32),)
+        return out
 
 
 def make_model_dir(tmp_path, *, max_length=128, preprocessing_text=None, with_test_results=False):
@@ -143,3 +148,48 @@ def test_explain_handles_single_word_multi_word_and_word_cap(tmp_path, monkeypat
     long_text = " ".join(["kata"] * (MAX_EXPLAINED_WORDS + 15))
     long_probs = model.predict([long_text])[0]
     assert len(model.explain(long_text, long_probs)) == MAX_EXPLAINED_WORDS
+
+
+def test_temperature_scaling_softens_probabilities_and_rejects_invalid(tmp_path, monkeypatch):
+    patch_transformers(monkeypatch)
+    base_dir = make_model_dir(tmp_path / "base")
+    cal_dir = make_model_dir(tmp_path / "cal")
+    res = json.loads((cal_dir / "results.json").read_text(encoding="utf-8"))
+    res["temperature"] = 2.0
+    (cal_dir / "results.json").write_text(json.dumps(res), encoding="utf-8")
+
+    raw_prob = SentimentModel(base_dir).predict(["bagus"])[0][2]
+    cal_prob = SentimentModel(cal_dir).predict(["bagus"])[0][2]
+    assert cal_prob < raw_prob  # higher temperature reduces overconfidence
+
+    bad_dir = make_model_dir(tmp_path / "bad")
+    res["temperature"] = 0.0
+    (bad_dir / "results.json").write_text(json.dumps(res), encoding="utf-8")
+    with pytest.raises(ModelError, match="Invalid calibration temperature"):
+        SentimentModel(bad_dir)
+
+
+def test_predict_with_sarcasm_optional_head(tmp_path, monkeypatch):
+    from safetensors.torch import save_file
+
+    patch_transformers(monkeypatch)
+    no_head = make_model_dir(tmp_path / "no_head")
+    m_plain = SentimentModel(no_head)
+    assert not m_plain.has_sarcasm_head
+    probs, sarc = m_plain.predict_with_sarcasm(["wah bagus"])
+    assert len(probs) == 1 and sarc is None
+
+    with_head = make_model_dir(tmp_path / "with_head")
+    save_file(
+        {
+            "weight": torch.tensor([[-2.0, 0.0, 0.0, 0.0], [2.0, 0.0, 0.0, 0.0]]),
+            "bias": torch.tensor([0.0, 0.0]),
+        },
+        str(with_head / "sarcasm_head.safetensors"),
+    )
+    m_sarc = SentimentModel(with_head)
+    assert m_sarc.has_sarcasm_head
+    probs, sarc = m_sarc.predict_with_sarcasm(["wah bagus", "terima kasih"])
+    assert len(probs) == 2 and len(sarc) == 2
+    assert sarc[0] > 0.8  # "wah" triggers sarcastic feature
+    assert sarc[1] < 0.2  # non-sarcastic

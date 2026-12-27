@@ -98,6 +98,11 @@ def show_result(result):
     with right:
         probability_chart(probabilities)
 
+    sarc_prob = result.get("sarcasm_probability")
+    sarc_threshold = result.get("sarcasm_threshold", 0.5)
+    if sarc_prob is not None and sarc_prob >= sarc_threshold:
+        st.warning(f"**Sarcasm likely ({sarc_prob:.0%}).** Positive-sounding words in sarcastic comments "
+                   "are often meant as complaints. Read the comment carefully before relying on the label.")
     if confidence < UNSURE_BELOW:
         st.warning("The model is unsure about this one. Read the comment yourself before relying on it.")
     if result["cut_off"]:
@@ -143,9 +148,13 @@ def single_comment(model):
             st.error(str(error))
             return
         with st.spinner("Reading the comment"):
-            probabilities = model.predict([text])[0]
+            probabilities_batch, sarc_batch = model.predict_with_sarcasm([text])
+            probabilities = probabilities_batch[0]
             st.session_state.result = {
-                "probabilities": probabilities, "cut_off": model.is_cut_off(text),
+                "probabilities": probabilities,
+                "sarcasm_probability": sarc_batch[0] if sarc_batch is not None else None,
+                "sarcasm_threshold": model.sarcasm_threshold,
+                "cut_off": model.is_cut_off(text),
                 "influence": model.explain(text, probabilities)}
     if st.session_state.get("result"):
         with st.container(border=True):
@@ -165,14 +174,23 @@ def classify_table(model, comments):
         rows.append(row)
     if usable:
         bar = st.progress(0.0, "Reading the comments")
-        predictions = model.predict([text for _, text in usable],
-                                    on_progress=lambda done: bar.progress(done, "Reading the comments"))
+        predictions, sarc_predictions = model.predict_with_sarcasm(
+            [text for _, text in usable],
+            on_progress=lambda done: bar.progress(done, "Reading the comments"),
+        )
         bar.empty()
-        for (row, _), probabilities in zip(usable, predictions):
+        for idx, ((row, _), probabilities) in enumerate(zip(usable, predictions)):
             row.update(zip(LABELS, probabilities), confidence=max(probabilities),
                        sentiment=LABELS[probabilities.index(max(probabilities))])
+            notes = []
             if row["confidence"] < UNSURE_BELOW:
-                row["note"] = "Unsure, check by hand"
+                notes.append("Unsure, check by hand")
+            if sarc_predictions is not None:
+                sarc_prob = sarc_predictions[idx]
+                row["sarcasm"] = sarc_prob
+                if sarc_prob >= model.sarcasm_threshold:
+                    notes.append("Sarcasm likely")
+            row["note"] = "; ".join(notes)
     return pd.DataFrame(rows)
 
 
@@ -215,9 +233,11 @@ def many_comments(model):
                      format_func=str.title, help="Choose none to see everything")
     view = results[results["sentiment"].isin(shown)] if shown else results
     percent = st.column_config.NumberColumn(format="percent")
-    st.dataframe(view, hide_index=True, width="stretch",
-                 column_config={"comment": st.column_config.TextColumn(width="large"),
-                                "confidence": percent, **{label: percent for label in LABELS}})
+    col_cfg = {"comment": st.column_config.TextColumn(width="large"),
+               "confidence": percent, **{label: percent for label in LABELS}}
+    if "sarcasm" in view.columns:
+        col_cfg["sarcasm"] = percent
+    st.dataframe(view, hide_index=True, width="stretch", column_config=col_cfg)
     st.download_button("Download results", to_csv(results),
                        "sentiment_results.csv", "text/csv")
 
@@ -234,7 +254,13 @@ def about(model):
     left.metric("Macro-F1", f"{macro_f1:.2f}", border=True,
                 help="Average F1 of the three classes. 1.00 is perfect.")
     right.metric("Accuracy", f"{accuracy:.0%}", border=True)
-    st.caption(f"Measured on {source}. Model: {config['name']}, fine-tuned from {config['model']}.")
+    extras = []
+    if model.has_sarcasm_head:
+        extras.append("sarcasm warning active")
+    if abs(model.temperature - 1.0) > 1e-3:
+        extras.append(f"temperature calibrated (T={model.temperature:.2f})")
+    extra_text = f" ({', '.join(extras)})" if extras else ""
+    st.caption(f"Measured on {source}. Model: {config['name']}, fine-tuned from {config['model']}{extra_text}.")
     st.subheader("What it can get wrong")
     st.markdown("""
 - **Sarcasm:** praise that is meant as a complaint can be read as positive.
