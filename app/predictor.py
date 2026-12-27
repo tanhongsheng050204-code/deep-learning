@@ -3,11 +3,14 @@ import json
 from pathlib import Path
 
 import torch
+import torch.nn as nn
+from safetensors.torch import load_file
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
 LABELS = ["negative", "neutral", "positive"]
 REQUIRED_FILES = ("config.json", "model.safetensors", "tokenizer.json", "results.json",
                   "preprocessing.py")
+SARCASM_HEAD_FILE = "sarcasm_head.safetensors"
 MAX_EXPLAINED_WORDS = 80
 
 
@@ -34,6 +37,11 @@ class SentimentModel:
         self.test_results = (json.loads(test_file.read_text(encoding="utf-8"))
                              if test_file.is_file() else None)
         self.max_length = self.results["config"]["max_length"]
+        self.temperature = float(self.results.get("temperature", 1.0))
+        if self.temperature <= 0:
+            raise ModelError(f"Invalid calibration temperature {self.temperature}; expected > 0.")
+        self.sarcasm_threshold = float(self.results.get("sarcasm_threshold", 0.5))
+
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         self.tokenizer = AutoTokenizer.from_pretrained(folder)
         self.model = AutoModelForSequenceClassification.from_pretrained(folder)
@@ -41,6 +49,19 @@ class SentimentModel:
         found = [self.model.config.id2label[i] for i in range(self.model.config.num_labels)]
         if found != LABELS:
             raise ModelError(f"Expected the classes {LABELS}, but this model has {found}.")
+
+        self.sarcasm_head = None
+        sarc_path = folder / SARCASM_HEAD_FILE
+        if sarc_path.is_file():
+            state = load_file(str(sarc_path), device="cpu")
+            weight = state["weight"]
+            head = nn.Linear(weight.shape[1], weight.shape[0])
+            head.load_state_dict(state)
+            self.sarcasm_head = head.to(self.device).eval()
+
+    @property
+    def has_sarcasm_head(self):
+        return self.sarcasm_head is not None
 
     @torch.inference_mode()
     def predict(self, texts, batch_size=16, on_progress=None):
@@ -50,10 +71,31 @@ class SentimentModel:
             batch = self.tokenizer(texts[start:start + batch_size], truncation=True,
                                    max_length=self.max_length, padding=True,
                                    return_tensors="pt").to(self.device)
-            rows += self.model(**batch).logits.float().softmax(-1).cpu().tolist()
+            logits = self.model(**batch).logits.float() / self.temperature
+            rows += logits.softmax(-1).cpu().tolist()
             if on_progress:
                 on_progress(len(rows) / len(texts))
         return rows
+
+    @torch.inference_mode()
+    def predict_with_sarcasm(self, texts, batch_size=16, on_progress=None):
+        """Return (sentiment_probs, sarcasm_probs). sarcasm_probs is None if no head is loaded."""
+        if not self.has_sarcasm_head:
+            return self.predict(texts, batch_size=batch_size, on_progress=on_progress), None
+        rows, sarc_rows = [], []
+        for start in range(0, len(texts), batch_size):
+            batch = self.tokenizer(texts[start:start + batch_size], truncation=True,
+                                   max_length=self.max_length, padding=True,
+                                   return_tensors="pt").to(self.device)
+            out = self.model(**batch, output_hidden_states=True)
+            logits = out.logits.float() / self.temperature
+            rows += logits.softmax(-1).cpu().tolist()
+            cls_vec = out.hidden_states[-1][:, 0, :].float()
+            sarc_logits = self.sarcasm_head(cls_vec)
+            sarc_rows += sarc_logits.softmax(-1)[:, 1].cpu().tolist()
+            if on_progress:
+                on_progress(len(rows) / len(texts))
+        return rows, sarc_rows
 
     def is_cut_off(self, text):
         """True if the comment is longer than the model can read."""
