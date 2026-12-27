@@ -54,9 +54,10 @@ def fetch_model(repo, folder):
 
 def get_model():
     weights = MODEL_DIR / "model.safetensors"
+    sarc_head = MODEL_DIR / "sarcasm_head.safetensors"
     repo = setting("MODEL_REPO")
     try:
-        if repo and not weights.exists():
+        if repo and (not weights.exists() or not sarc_head.exists()):
             fetch_model(repo, str(MODEL_DIR))
         return load_model(str(MODEL_DIR), weights.stat().st_mtime if weights.exists() else 0)
     except ModelError as error:
@@ -138,6 +139,14 @@ def single_comment(model):
         comment = st.text_area("Comment", key="comment", height=120,
                                placeholder="Contoh: jalan ni dah lama rosak, bila nak baiki?",
                                help=f"Up to {MAX_CHARACTERS:,} characters")
+        context = ""
+        if model.supports_context:
+            context = st.text_input(
+                "Post / topic context (optional)",
+                key="context",
+                placeholder="Optional: e.g. Banjir di Kampung Iboi, Baling Kedah — helps on short replies & sarcasm",
+                help="Leave blank to classify the comment on its own.",
+            )
         submitted = st.form_submit_button("Check sentiment", type="primary")
 
     if submitted:
@@ -147,28 +156,32 @@ def single_comment(model):
         except InputError as error:
             st.error(str(error))
             return
+        model_input = model.format_with_context(text, context=context)
         with st.spinner("Reading the comment"):
-            probabilities_batch, sarc_batch = model.predict_with_sarcasm([text])
+            probabilities_batch, sarc_batch = model.predict_with_sarcasm([model_input])
             probabilities = probabilities_batch[0]
             st.session_state.result = {
                 "probabilities": probabilities,
                 "sarcasm_probability": sarc_batch[0] if sarc_batch is not None else None,
                 "sarcasm_threshold": model.sarcasm_threshold,
-                "cut_off": model.is_cut_off(text),
-                "influence": model.explain(text, probabilities)}
+                "cut_off": model.is_cut_off(model_input),
+                "used_context": bool(model.supports_context and context.strip()),
+                "influence": model.explain(text, probabilities, context=context)}
     if st.session_state.get("result"):
         with st.container(border=True):
             show_result(st.session_state.result)
 
 
-def classify_table(model, comments):
+def classify_table(model, comments, contexts=None):
     """One row per comment. Unusable comments are kept, with the reason."""
     rows, usable = [], []
-    for comment in comments:
+    ctx_iter = contexts if contexts is not None else [None] * len(comments)
+    for comment, ctx in zip(comments, ctx_iter):
         row = {"comment": comment, "sentiment": "skipped", "confidence": None,
                **{label: None for label in LABELS}, "note": ""}
         try:
-            usable.append((row, check_comment(comment)))
+            cleaned = check_comment(comment)
+            usable.append((row, model.format_with_context(cleaned, context=ctx)))
         except InputError as error:
             row["note"] = str(error)
         rows.append(row)
@@ -208,11 +221,18 @@ def many_comments(model):
 
     column = st.selectbox("Which column holds the comments?", table.columns,
                           index=guess_comment_column(table.columns))
+    context_column = None
+    if model.supports_context:
+        ctx_options = ["(None — comment only)", *table.columns]
+        picked_ctx = st.selectbox("Optional post / topic context column", ctx_options, index=0)
+        if picked_ctx != ctx_options[0]:
+            context_column = picked_ctx
     # st.text, not st.caption: an uploaded comment must not be shown as Markdown links or images.
     st.text(f"First comment: {str(table[column].iloc[0])[:150] or '(empty)'}")
-    source = (upload.file_id, column)
+    source = (upload.file_id, column, context_column)
     if st.button(f"Check {len(table):,} comments", type="primary"):
-        st.session_state.table = (source, classify_table(model, table[column]))
+        ctx_series = table[context_column] if context_column else None
+        st.session_state.table = (source, classify_table(model, table[column], contexts=ctx_series))
     saved_source, results = st.session_state.get("table", (None, None))
     if saved_source != source:  # nothing yet, or results from another file or column
         return
@@ -257,10 +277,31 @@ def about(model):
     extras = []
     if model.has_sarcasm_head:
         extras.append("sarcasm warning active")
+    if model.supports_context:
+        extras.append("optional post context supported")
     if abs(model.temperature - 1.0) > 1e-3:
         extras.append(f"temperature calibrated (T={model.temperature:.2f})")
     extra_text = f" ({', '.join(extras)})" if extras else ""
     st.caption(f"Measured on {source}. Model: {config['name']}, fine-tuned from {config['model']}{extra_text}.")
+    if test and test.get("post_context_accuracy"):
+        st.caption(
+            f"With optional post/topic context on the same held-out test set: "
+            f"**{test['post_context_accuracy']:.1%} accuracy** / **{test['post_context_macro_f1']:.3f} macro-F1**."
+        )
+    with st.expander("Research benchmarks (Rounds 1–4 A100 scaling & distillation)"):
+        st.dataframe(
+            pd.DataFrame([
+                {"Tier": "Round 1 Baseline (mDistilBERT)", "Val Acc": "66.4%", "Val Macro-F1": "0.632", "Size": "0.54 GB"},
+                {"Tier": "Round 1 Deployed (XLM-T)", "Val Acc": "71.7%", "Val Macro-F1": "0.698", "Size": "1.10 GB"},
+                {"Tier": "Round 3 A100 Ensemble (XLM-T + XLM-R-Large)", "Val Acc": "76.0%", "Val Macro-F1": "0.740", "Size": "3.35 GB"},
+                {"Tier": "Round 4 Distilled XLM-T Student (Multi-view)", "Val Acc": "74.5%", "Val Macro-F1": "0.730", "Size": "1.10 GB"},
+                {"Tier": "Round 4 4-Family Teacher Ensemble (Comment-only)", "Val Acc": "77.2%", "Val Macro-F1": "0.749", "Size": "~23.4B"},
+                {"Tier": "Round 4 4-Family Teacher Ensemble (Context-aware)", "Val Acc": "78.5%", "Val Macro-F1": "0.768", "Size": "~23.4B"},
+                {"Tier": "Round 4 Clean-Subset Bayes Ceiling (excl. 6.6% label noise)", "Val Acc": "84.2%", "Val Macro-F1": "—", "Size": "~23.4B"},
+            ]),
+            hide_index=True,
+            width="stretch",
+        )
     st.subheader("What it can get wrong")
     st.markdown("""
 - **Sarcasm:** praise that is meant as a complaint can be read as positive.

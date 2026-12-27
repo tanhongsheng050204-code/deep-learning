@@ -1,5 +1,6 @@
 """Loads the fine-tuned model and runs it. No predictions are stored or hard-coded."""
 import json
+import re
 from pathlib import Path
 
 import torch
@@ -7,11 +8,17 @@ import torch.nn as nn
 from safetensors.torch import load_file
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
+from preprocessing import clean_text
+
 LABELS = ["negative", "neutral", "positive"]
 REQUIRED_FILES = ("config.json", "model.safetensors", "tokenizer.json", "results.json",
                   "preprocessing.py")
 SARCASM_HEAD_FILE = "sarcasm_head.safetensors"
 MAX_EXPLAINED_WORDS = 80
+BOILERPLATE_TAGS = re.compile(
+    r"#(?:fyp\S*|foryou\S*|fyou\S*|viral\S*|trending\S*|capcut\S*|tiktok\S*|masukberanda\S*|xyzbca\S*)",
+    re.IGNORECASE,
+)
 
 
 class ModelError(RuntimeError):
@@ -37,6 +44,7 @@ class SentimentModel:
         self.test_results = (json.loads(test_file.read_text(encoding="utf-8"))
                              if test_file.is_file() else None)
         self.max_length = self.results["config"]["max_length"]
+        self.supports_context = bool(self.results["config"].get("supports_context", False))
         self.temperature = float(self.results.get("temperature", 1.0))
         if self.temperature <= 0:
             raise ModelError(f"Invalid calibration temperature {self.temperature}; expected > 0.")
@@ -62,6 +70,18 @@ class SentimentModel:
     @property
     def has_sarcasm_head(self):
         return self.sarcasm_head is not None
+
+    def format_with_context(self, text, context=None):
+        """Prepend cleaned optional post/topic context when supported by the loaded model."""
+        if not self.supports_context or not context or not str(context).strip():
+            return text
+        ctx = clean_text(str(context))
+        ctx = re.sub(r"Publish:\s*\S+", " ", ctx, flags=re.IGNORECASE)
+        ctx = BOILERPLATE_TAGS.sub(" ", ctx)
+        ctx = " ".join(ctx.split())
+        if not ctx:
+            return text
+        return f"Post: {ctx} </s> Comment: {text}"
 
     @torch.inference_mode()
     def predict(self, texts, batch_size=16, on_progress=None):
@@ -101,7 +121,7 @@ class SentimentModel:
         """True if the comment is longer than the model can read."""
         return len(self.tokenizer(text)["input_ids"]) > self.max_length
 
-    def explain(self, text, probabilities):
+    def explain(self, text, probabilities, context=None):
         """Influence of each word on the predicted class.
 
         Each word is removed in turn and the model is run again. A positive value means the
@@ -112,6 +132,9 @@ class SentimentModel:
         if len(words) < 2:
             return []
         winner = max(range(len(LABELS)), key=lambda i: probabilities[i])
-        without = [" ".join(words[:i] + words[i + 1:]) for i in range(len(explained))]
+        without = [
+            self.format_with_context(" ".join(words[:i] + words[i + 1:]), context=context)
+            for i in range(len(explained))
+        ]
         return [(word, probabilities[winner] - row[winner])
                 for word, row in zip(explained, self.predict(without))]
