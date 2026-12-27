@@ -66,11 +66,19 @@ This branch explores **Round 3 model improvements** on a **Google Colab A100-80G
 
 *(Full JSON summary saved in `results/round3_a100_fp32_results.json`. The locked test set `n = 816` has NOT been touched yet for `xlmr_large_llrd` / the ensemble.)*
 
-### 3. Bottlenecks Found
-- **Dataset / Sarcasm Ceiling:** Human inter-annotator agreement on Zenodo `11642494` is moderate ($\kappa = 0.46$ sentiment, $\kappa = 0.42$ sarcasm), **27.2% (`631 / 2,322`) of sarcastic rows are labeled `positive`** when surface words are positive (e.g., *"KL.. Highway punya canggih bertingkat2.. tapi..."*), and emojis were corrupted to `??` in the published CSV. Even 560M `xlmr_large_llrd` predicts `positive` on surface-praise sarcasm, though its sarcasm head separates sarcastic vs. clean comments (`40%–49%` vs. `6%`).
+### 3. Sarcasm Detection Findings & Live App Warning
+- **Why sarcasm still predicts `POSITIVE` on surface praise:** Inspecting `train.csv` showed **27.2% (`631 / 2,322`) of sarcastic comments are annotated `POSITIVE` + `sarc`** whenever they use positive wording (e.g., *"KL.. Highway punya canggih bertingkat2.. tapi..."*, *"jadilah pemimpin yg Amanah, jujur..."*). Because of this, every model — even 560M `xlmr_large_llrd` — still predicts `POSITIVE` on sarcastic praise like *"Wah bagus sangat, jalan baru siap dah berlubang"*.
+- **How the Multi-Task Sarcasm Head helps:** Instead of trying to flip sentiment labels blindly, we trained a lightweight **auxiliary sarcasm head** (`sarcasm_head.safetensors`, ~10 KB) on the dataset's existing `majority_sarc` column (`sarc` / `notsarc`):
+  - **`xlmr_large_llrd`:** achieved **`0.5359` Sarcasm F1** on the exact `n=828` validation split, cleanly separating sarcastic comments (`40%–49%` sarcasm score) from normal comments (`6%` on gratitude and neutral questions).
+  - **`xlm_t_multitask_cal` (1.1 GB, fits Streamlit Cloud):** achieved **`0.4888` Val / `0.5240` Test Sarcasm F1** and flagged in-domain public-security sarcasm (*"Hebat betul servis kerajaan, tunggu 5 jam baru jawab"* → `POS 55% | ⚠️ Unsure + ⚠️ Sarcasm 62%`; *"Bagus la naikkan lagi harga barang..."* → `⚠️ Sarcasm 69%`) while keeping clean comments low (`6%–10%`).
+  - **`mdeberta_v3_multitask_cal` (`fp32`):** caught the out-of-domain road-pothole sarcasm at **`66%`** (`"Wah bagus sangat, jalan baru siap dah berlubang"`).
+- **UI integration already coded in `app/`:** When `sarcasm_head.safetensors` is present in `model/`, the Streamlit app automatically displays a **`⚠️ Sarcasm likely (XX%)`** warning banner in *One comment* and adds a `sarcasm` probability column + note in *Many comments*. When absent (like the current `main` model), the app falls back seamlessly with zero breaking changes.
+
+### 4. Bottlenecks Found
+- **Dataset / Annotation Ceiling:** Human inter-annotator agreement on Zenodo `11642494` is moderate ($\kappa = 0.46$ sentiment, $\kappa = 0.42$ sarcasm), 27.2% of sarcastic rows are labeled `positive`, and emojis were corrupted to `??` in the published CSV (removing strong cues like `🙄`, `😡`, `😂`).
 - **Hosting RAM & CPU Speed:** Streamlit Community Cloud's free tier provides ~1 GB RAM (fits `tweet_model` 1.1 GB, but will OOM on `xlmr_large_llrd` 2.24 GB or the 3.35 GB ensemble). Leave-one-out word XAI (`explain()`) also runs 1 forward pass per word, which takes ~10–15s per click for a 24-layer `large` model on free CPU tiers unless gated behind a toggle.
 
-### 4. Team Decision Options Before Final Submission
+### 5. Team Decision Options Before Final Submission
 1. **Keep `tweet_model` (`0.698` test F1) live on Streamlit Cloud (simplest & safest):** Document Round 3's `xlmr_large_llrd` (`0.7304`) and 2-model ensemble (`0.7397`, `+0.0419`) in the report as our accuracy-vs-RAM deployment tradeoff.
 2. **Host `xlmr_large_llrd` / Ensemble on Hugging Face Spaces (Free 16 GB RAM CPU tier):** Same Streamlit app (`sdk: streamlit`), no 1 GB RAM crash; put `Which words mattered` behind a button so clicks stay fast (~1–2s for sentiment).
 3. **Knowledge Distillation (fit within 1 GB RAM):** Distill the `0.7397` ensemble into a single `twitter-xlm-roberta-base` (1.1 GB) or `mDistilBERT` (~540 MB) student for Streamlit Cloud.
