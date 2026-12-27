@@ -12,6 +12,7 @@ from inputs import MAX_CHARACTERS, MAX_ROWS, InputError, check_comment, guess_co
 from predictor import LABELS, ModelError, SentimentModel
 
 MODEL_DIR = Path(os.environ.get("MODEL_DIR", Path(__file__).resolve().parent.parent / "model"))
+CACHE_VERSION = "r4-v2"  # bump to invalidate @st.cache_resource on Streamlit Cloud hot-reload
 UNSURE_BELOW = 0.6  # below this, tell the user the model is not confident
 EXAMPLES = {
     "Thanks": "Terima kasih abang bomba, cepat sampai tolong kami",
@@ -35,7 +36,7 @@ button[kind^="primary"]:hover { background: #ffb20f; border-color: #ffb20f; colo
 
 
 @st.cache_resource(show_spinner="Loading the model. This happens once.")
-def load_model(folder, modified):  # `modified` reloads the model when its files change
+def load_model(folder, modified, version=CACHE_VERSION):  # `modified` & `version` reload when files/code change
     return SentimentModel(folder)
 
 
@@ -48,18 +49,24 @@ def setting(name):
 
 
 @st.cache_resource(show_spinner="Downloading the model (1.1 GB). This can take a few minutes.")
-def fetch_model(repo, folder):
+def fetch_model(repo, folder, version=CACHE_VERSION):
     download_model(repo, folder, setting("HF_TOKEN"))
 
 
 def get_model():
     weights = MODEL_DIR / "model.safetensors"
     sarc_head = MODEL_DIR / "sarcasm_head.safetensors"
+    res_file = MODEL_DIR / "results.json"
     repo = setting("MODEL_REPO")
     try:
-        if repo and (not weights.exists() or not sarc_head.exists()):
-            fetch_model(repo, str(MODEL_DIR))
-        return load_model(str(MODEL_DIR), weights.stat().st_mtime if weights.exists() else 0)
+        if repo:
+            fetch_model(repo, str(MODEL_DIR), CACHE_VERSION)
+        stamp = (
+            weights.stat().st_mtime if weights.exists() else 0,
+            sarc_head.stat().st_mtime if sarc_head.exists() else 0,
+            res_file.stat().st_mtime if res_file.exists() else 0,
+        )
+        return load_model(str(MODEL_DIR), stamp, CACHE_VERSION)
     except ModelError as error:
         st.error(f"**The app has no usable model yet.** {error}")
         if not repo:
@@ -140,7 +147,7 @@ def single_comment(model):
                                placeholder="Contoh: jalan ni dah lama rosak, bila nak baiki?",
                                help=f"Up to {MAX_CHARACTERS:,} characters")
         context = ""
-        if model.supports_context:
+        if getattr(model, "supports_context", False):
             context = st.text_input(
                 "Post / topic context (optional)",
                 key="context",
@@ -156,17 +163,17 @@ def single_comment(model):
         except InputError as error:
             st.error(str(error))
             return
-        model_input = model.format_with_context(text, context=context)
+        model_input = model.format_with_context(text, context=context) if hasattr(model, "format_with_context") else text
         with st.spinner("Reading the comment"):
             probabilities_batch, sarc_batch = model.predict_with_sarcasm([model_input])
             probabilities = probabilities_batch[0]
             st.session_state.result = {
                 "probabilities": probabilities,
                 "sarcasm_probability": sarc_batch[0] if sarc_batch is not None else None,
-                "sarcasm_threshold": model.sarcasm_threshold,
+                "sarcasm_threshold": getattr(model, "sarcasm_threshold", 0.5),
                 "cut_off": model.is_cut_off(model_input),
-                "used_context": bool(model.supports_context and context.strip()),
-                "influence": model.explain(text, probabilities, context=context)}
+                "used_context": bool(getattr(model, "supports_context", False) and context.strip()),
+                "influence": model.explain(text, probabilities, context=context) if getattr(model, "supports_context", False) else model.explain(text, probabilities)}
     if st.session_state.get("result"):
         with st.container(border=True):
             show_result(st.session_state.result)
@@ -181,7 +188,8 @@ def classify_table(model, comments, contexts=None):
                **{label: None for label in LABELS}, "note": ""}
         try:
             cleaned = check_comment(comment)
-            usable.append((row, model.format_with_context(cleaned, context=ctx)))
+            formatted = model.format_with_context(cleaned, context=ctx) if hasattr(model, "format_with_context") else cleaned
+            usable.append((row, formatted))
         except InputError as error:
             row["note"] = str(error)
         rows.append(row)
@@ -201,7 +209,7 @@ def classify_table(model, comments, contexts=None):
             if sarc_predictions is not None:
                 sarc_prob = sarc_predictions[idx]
                 row["sarcasm"] = sarc_prob
-                if sarc_prob >= model.sarcasm_threshold:
+                if sarc_prob >= getattr(model, "sarcasm_threshold", 0.5):
                     notes.append("Sarcasm likely")
             row["note"] = "; ".join(notes)
     return pd.DataFrame(rows)
@@ -222,7 +230,7 @@ def many_comments(model):
     column = st.selectbox("Which column holds the comments?", table.columns,
                           index=guess_comment_column(table.columns))
     context_column = None
-    if model.supports_context:
+    if getattr(model, "supports_context", False):
         ctx_options = ["(None — comment only)", *table.columns]
         picked_ctx = st.selectbox("Optional post / topic context column", ctx_options, index=0)
         if picked_ctx != ctx_options[0]:
@@ -275,12 +283,13 @@ def about(model):
                 help="Average F1 of the three classes. 1.00 is perfect.")
     right.metric("Accuracy", f"{accuracy:.0%}", border=True)
     extras = []
-    if model.has_sarcasm_head:
+    if getattr(model, "has_sarcasm_head", False):
         extras.append("sarcasm warning active")
-    if model.supports_context:
+    if getattr(model, "supports_context", False):
         extras.append("optional post context supported")
-    if abs(model.temperature - 1.0) > 1e-3:
-        extras.append(f"temperature calibrated (T={model.temperature:.2f})")
+    temp = getattr(model, "temperature", 1.0)
+    if abs(temp - 1.0) > 1e-3:
+        extras.append(f"temperature calibrated (T={temp:.2f})")
     extra_text = f" ({', '.join(extras)})" if extras else ""
     st.caption(f"Measured on {source}. Model: {config['name']}, fine-tuned from {config['model']}{extra_text}.")
     if test and test.get("post_context_accuracy"):
