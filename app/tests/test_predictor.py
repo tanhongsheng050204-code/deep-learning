@@ -28,8 +28,10 @@ class FakeModel:
     def __init__(self, id2label=None):
         labels = id2label or {i: label for i, label in enumerate(LABELS)}
         self.config = SimpleNamespace(id2label=labels, num_labels=len(labels))
+        self.device = "cpu"
 
     def to(self, device):
+        self.device = device
         return self
 
     def eval(self):
@@ -48,9 +50,9 @@ class FakeModel:
                 rows.append([0.0, 1.0, 0.0])
             sarc_signal = 1.0 if "wah" in words else -1.0
             hidden.append([[sarc_signal, 0.0, 0.0, 0.0]])
-        out = SimpleNamespace(logits=torch.tensor(rows, dtype=torch.float32))
+        out = SimpleNamespace(logits=torch.tensor(rows, dtype=torch.float32, device=self.device))
         if output_hidden_states:
-            out.hidden_states = (torch.tensor(hidden, dtype=torch.float32),)
+            out.hidden_states = (torch.tensor(hidden, dtype=torch.float32, device=self.device),)
         return out
 
 
@@ -193,3 +195,26 @@ def test_predict_with_sarcasm_optional_head(tmp_path, monkeypatch):
     assert len(probs) == 2 and len(sarc) == 2
     assert sarc[0] > 0.8  # "wah" triggers sarcastic feature
     assert sarc[1] < 0.2  # non-sarcastic
+
+
+def test_optional_post_context_formatting_and_explain(tmp_path, monkeypatch):
+    patch_transformers(monkeypatch)
+    no_ctx = make_model_dir(tmp_path / "no_ctx")
+    m_plain = SentimentModel(no_ctx)
+    assert not m_plain.supports_context
+    assert m_plain.format_with_context("bagus betul", context="Banjir Taiping") == "bagus betul"
+
+    ctx_dir = make_model_dir(tmp_path / "with_ctx")
+    res = json.loads((ctx_dir / "results.json").read_text(encoding="utf-8"))
+    res["config"]["supports_context"] = True
+    (ctx_dir / "results.json").write_text(json.dumps(res), encoding="utf-8")
+    m_ctx = SentimentModel(ctx_dir)
+    assert m_ctx.supports_context
+    assert m_ctx.format_with_context("bagus betul", context="") == "bagus betul"
+    formatted = m_ctx.format_with_context(
+        "bagus betul", context="Banjir Taiping #fyp #viral Publish: 10/09/22"
+    )
+    assert formatted == "Post: Banjir Taiping </s> Comment: bagus betul"
+    probs = m_ctx.predict([formatted])[0]
+    influence = dict(m_ctx.explain("sangat bagus", probs, context="Banjir Taiping"))
+    assert set(influence) == {"sangat", "bagus"}

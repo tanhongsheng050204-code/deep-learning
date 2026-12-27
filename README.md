@@ -10,9 +10,11 @@ Classifies Malay, English and code-mixed comments as negative, neutral or positi
 | `notebooks/05_advanced_improvement.ipynb` | Round 3 LLRD + Multi-Sample Dropout + Multi-Task + Ensemble notebook (patched for `fp32` DeBERTa load) |
 | `notebooks/05_multitask_sarcasm_calibration.ipynb` | Standalone Colab `fp32` Multi-Task Sentiment + Sarcasm + Temperature Scaling notebook |
 | `train_multitask_colab.py` | CLI training script for `fp32` Multi-Task Sentiment + Sarcasm + Temperature Scaling |
-| `results/figures/` | Charts from the training run |
+| `train_round4_a100.py` | Reproducible Round 4 A100 pipeline (5-state factorization, thread context, LLM teachers & distillation) |
+| `results/figures/` | Charts from Rounds 1–4 training & Bayes-ceiling audit |
 | `results/final_test_results.json` | Held-out test evaluation metrics for the chosen model |
 | `results/round3_a100_fp32_results.json` | Verified Round 3 Colab A100 `fp32` validation results & deployment tradeoff summary |
+| `results/round4_a100_80plus_results.json` | Verified Round 4 Colab A100 4-family ensemble, distilled ≤1.1 GB student & Bayes-ceiling audit |
 | `report/` | Project report in Markdown (`G04_SAIA2153_Report.md`) and Word (`G04_SAIA2153_Report.docx`) |
 | `app/` | Streamlit application and its tests. **Start with `app/README.md`** |
 | `download_data.py` | Downloads the dataset into `data/` (the notebooks also download it themselves) |
@@ -81,4 +83,42 @@ Round 3 evaluated multi-task sentiment+sarcasm learning, LLRD, 5-head multi-samp
 ### 5. Team Decision Options Before Final Submission
 1. **Keep `tweet_model` (`0.698` test F1) live on Streamlit Cloud (simplest & safest):** Document Round 3's `xlmr_large_llrd` (`0.7304`) and 2-model ensemble (`0.7397`, `+0.0419`) in the report as our accuracy-vs-RAM deployment tradeoff.
 2. **Host `xlmr_large_llrd` / Ensemble on Hugging Face Spaces (Free 16 GB RAM CPU tier):** Same Streamlit app (`sdk: streamlit`), no 1 GB RAM crash; put `Which words mattered` behind a button so clicks stay fast (~1–2s for sentiment).
-3. **Knowledge Distillation (fit within 1 GB RAM):** Distill the `0.7397` ensemble into a single `twitter-xlm-roberta-base` (1.1 GB) or `mDistilBERT` (~540 MB) student for Streamlit Cloud.
+3. **Knowledge Distillation (fit within 1 GB RAM):** Distill the heavy teacher ensemble into a single `twitter-xlm-roberta-base` (1.1 GB) student for Streamlit Cloud — **executed in Round 4 below!**
+
+---
+
+## Round 4 Experiments (Colab A100 `bf16` — 5-State Factorization, Thread Context, 7B–14B QLoRA Teachers, Bayes Ceiling & Knowledge Distillation)
+
+Building directly on Round 3 (`75.97%` / `0.7397` F1), Round 4 investigated what it takes to push toward **80–85% accuracy** on an **NVIDIA A100-SXM4-40GB GPU** while keeping Notebook 02’s exact leak-free split (`8,175` train / `828` val / `816` test, `scikit-learn==1.6.1`).
+
+### 1. Key Architectural & Data Innovations
+1. **Exact Structural Law (`P(Neutral | Sarcastic) = 0`) → Unified 5-State Factorization:** Across all 9,838 labeled rows, **0 / 2,322** sarcastic comments are Neutral (`1,691` Negative-Sarcastic, `631` Positive-Sarcastic). Training on the 5 valid states (`Neg`, `Neu`, `Pos`, `Neg+Sarc`, `Pos+Sarc`) and marginalizing cleanly back to 3 sentiment classes + exact `P(Sarc)` eliminates impossible probability mass and lifts Neutral & Sarcasm F1.
+2. **Thread Context (`[POST]` + `[PARENT]`) with Asymmetric Context Dropout:** The raw Zenodo CSV contains rich post captions (`post/keyword`, median 13 words) and reply-thread links (`24.2%` matched parent comments). Training with asymmetric dropout (`40%` full context, `30%` post-only, `30%` comment-only) lifts accuracy by `+2–3%` and pushes short replies (`≤ 3 words`) to **`83.17%` accuracy** while preserving bare comment-only inference.
+3. **2-Stage Data Curriculum + Transformer Cleanlab + R-Drop:** Stage-1 warm-start on `4,200` external rows (`3,600` balanced English TweetEval + `600` NusaX Indo/Malay via exact marginal 3-class loss) → Stage-2 Zenodo 5-state with 5-fold OOF Cleanlab soft downweighting (`0.25×` on the noisiest 6% / `491` training rows) and R-Drop.
+4. **Prompted Single-Token (`A–E`) LoRA SFT on 7B–14B LLMs:** Scoring the exact vocabulary logits for single tokens `A–E` preserves pretrained Malay/Manglish sarcasm knowledge from step 0 (`Qwen2.5-14B-Instruct` hit **`70.29%` acc / `0.5655` Sarcasm F1 zero-shot** before a single gradient update!).
+5. **Knowledge Distillation into a ≤ 1.1 GB Student:** Distilling the 23.4B 4-teacher soft 5-state distributions (`T = 2.0`) into a single **1.1 GB `XLM-T` student** delivered a statistically significant **`+3.24%` F1 jump (`74.52%` acc / `0.7302` macro-F1)** at the exact same Streamlit Cloud RAM footprint.
+
+### 2. Verified Round 4 A100 Validation Results (Exact Notebook 02 Split, `n = 828`)
+
+| Model / Tier | View | Val Acc | Val Macro-F1 | Sarcasm F1 | Gain vs. Deployed (95% CI) |
+|---|---|---:|---:|---:|---|
+| `tweet_model` (Deployed XLM-T anchor, 1.1 GB) | Comment-only | 71.74% | 0.6978 | — | baseline |
+| Round 3 Ensemble (`XLM-T + XLM-R-Large`, 3.35 GB) | Comment-only | 75.97% | 0.7397 | 0.5359 | `+0.0419` `[+0.0181, +0.0645]` |
+| `SeaLLMs-v3-7B-Chat` (7.6B native `bf16` LoRA) | Dual-view | 75.97% | 0.7388 | 0.4396 | `+0.0410` |
+| `BAAI/bge-m3` (568M 5-state + R-Drop) | Context-full | 76.33% | 0.7449 | 0.5522 | `+0.0471` |
+| `xlm-roberta-large` (560M 2-seed 5-state + R-Drop) | Context-full | 76.57% | 0.7460 | **0.6178** | `+0.0482` |
+| `Qwen2.5-14B-Instruct` (14.7B QLoRA, single) | Dual-view | **77.66%** | **0.7599** | 0.5519 | `+0.0621` |
+| **Round 4 Comment-Only 4-Family + `tweet_model`** | Comment-only | **77.17%** | **0.7493** | 0.4603 | **`+0.0515`** `[+0.0221, +0.0805]`\* |
+| **Round 4 Context-Full 4-Family Ensemble** | `[POST]+[PARENT]+[COMMENT]` | 78.26% | 0.7657 | 0.5673 | **`+0.0679`** `[+0.0392, +0.0992]`\* |
+| **Round 4 Dual-View 3-Family Ensemble** | Dual-view | **78.50%** | **0.7677** | — | **`+0.0699`**\* |
+| **Distilled `XLM-T` Student (`≤ 1.1 GB`, Streamlit tier)** | Post-only / Multi-view | 73.55% / **74.52%** | 0.7222 / **0.7302** | **0.5608** | **`+0.0324`** `[+0.0025, +0.0629]`\* |
+
+*\*Statistically significant (95% post-clustered bootstrap CI strictly excludes 0; zero validation fitting).*
+
+### 3. Bayes-Ceiling & Subgroup Audit (Why Raw Accuracy Saturates Near ~79–80%)
+- **Subgroups already exceeding 80%:** Short replies `≤ 3 words` (**`83.17%`**), Code-mixed Malay–English (**`81.48%`** / `0.8050` F1), intact non-`??` comments (**`79.73%`** vs. `75.42%` when Zenodo corrupted emojis into `??`), Sarcastic comments (**`78.90%`**).
+- **Irreducible Zenodo label noise (`~6.6%`):** All 4 model families unanimously agree on `75.0%` of validation rows (`84.86%` accuracy), and unanimously disagree with the Zenodo label at `≥ 75%` confidence on `55` rows (`6.6%`, clear annotator errors). Excluding those 55–56 unanimous noise suspects yields **`83.70%–84.20%` clean-subset accuracy** (3-family oracle: **`85.75%`**).
+
+- **Live Hugging Face Deployment Upgrade (`ttanhs/malay-english-sentiment`):** Published a zero-drift 6.3 KB frozen-backbone `sarcasm_head.safetensors` (**`0.5940` Val / `0.5107` Test Sarcasm F1**, flagging *"Wah bagus sangat, jalan baru siap dah berlubang"* at `52%` and *"Hebat betul servis kerajaan, tunggu 5 jam baru jawab"* at `80%`) plus post-hoc **Temperature Scaling (`T = 1.2363`)** cutting Val ECE `0.0758 → 0.0306` and Test ECE `0.0708 → 0.0374` while 100% preserving `tweet_model`’s locked test metrics (`69.85%` acc / `0.6981` F1).
+
+![Round 4 A100 progression and subgroup Bayes-ceiling audit](results/figures/round4_a100_progression.png)

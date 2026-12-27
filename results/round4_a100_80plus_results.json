@@ -1,0 +1,188 @@
+{
+  "hardware": "Google Colab NVIDIA A100-SXM4-40GB (native bf16 + TF32)",
+  "reproduction_note": "Exact Notebook 02 split (8,175 train / 828 val / 816 locked test; scikit-learn==1.6.1). Locked test set untouched.",
+  "innovations_tested": [
+    "Unified 5-state joint factorization (Neg, Neu, Pos, Neg+Sarc, Pos+Sarc) exploiting exact P(Neutral | Sarcastic) = 0 law",
+    "Lossless [EMOJI] artifact cleanup collapsing corrupted ??+ runs separately from literal ?",
+    "2-stage data curriculum: Stage-1 marginal 3-class warm-start (3,600 TweetEval English + 600 NusaX Indo/Malay) -> Stage-2 Zenodo 5-state",
+    "Transformer 5-fold OOF Cleanlab soft downweighting (bottom 6% / 491 rows weighted 0.25x) + R-Drop + LLRD",
+    "Structured thread context ([POST] caption with #fyp/#viral stripped + [PARENT] reply matched by UUID) trained with asymmetric context dropout",
+    "Prompted single-token (A-E) logit LoRA SFT on 7B-14B LLMs (SeaLLMs-v3-7B-Chat native bf16 + Qwen2.5-14B-Instruct 4-bit NF4 QLoRA)",
+    "Knowledge Distillation of 23.4B 4-teacher ensemble soft 5-state logits (T=2.0) into a single <=1.1 GB XLM-T student"
+  ],
+  "individual_models_val_n828": [
+    {
+      "name": "tweet_model (Deployed XLM-T anchor, 1.1 GB)",
+      "view": "comment_only",
+      "val_accuracy": 0.7174,
+      "val_macro_f1": 0.6978,
+      "val_sarcasm_f1": null
+    },
+    {
+      "name": "xlmt_5s_5fold (278M, Stage A Cleanlab)",
+      "view": "avg_comment_context",
+      "val_accuracy": 0.7258,
+      "val_macro_f1": 0.7073,
+      "val_sarcasm_f1": 0.3408
+    },
+    {
+      "name": "seallm_v3_7b_chat (7.6B native bf16 LoRA, ep 2)",
+      "view": "comment_only",
+      "val_accuracy": 0.7452,
+      "val_macro_f1": 0.7245,
+      "val_sarcasm_f1": 0.4265
+    },
+    {
+      "name": "seallm_v3_7b_chat (7.6B native bf16 LoRA, ep 2)",
+      "view": "context_full",
+      "val_accuracy": 0.7512,
+      "val_macro_f1": 0.7316,
+      "val_sarcasm_f1": 0.4396
+    },
+    {
+      "name": "seallm_v3_7b_chat (7.6B native bf16 LoRA, ep 2)",
+      "view": "avg_comment_context",
+      "val_accuracy": 0.7597,
+      "val_macro_f1": 0.7388,
+      "val_sarcasm_f1": null
+    },
+    {
+      "name": "bge_m3_5s (568M bf16, ep 3)",
+      "view": "comment_only",
+      "val_accuracy": 0.7512,
+      "val_macro_f1": 0.7299,
+      "val_sarcasm_f1": 0.4599
+    },
+    {
+      "name": "bge_m3_5s (568M bf16, ep 3)",
+      "view": "context_full",
+      "val_accuracy": 0.7633,
+      "val_macro_f1": 0.7449,
+      "val_sarcasm_f1": 0.5522
+    },
+    {
+      "name": "xlmr_large_5s (560M 2-seed bf16 + R-Drop)",
+      "view": "comment_only",
+      "val_accuracy": 0.7415,
+      "val_macro_f1": 0.7224,
+      "val_sarcasm_f1": 0.5099
+    },
+    {
+      "name": "xlmr_large_5s (560M 2-seed bf16 + R-Drop)",
+      "view": "context_full",
+      "val_accuracy": 0.7657,
+      "val_macro_f1": 0.7460,
+      "val_sarcasm_f1": 0.6178
+    },
+    {
+      "name": "qwen25_14b_instruct (14.7B 4-bit NF4 QLoRA, ep 2)",
+      "view": "zero_shot_comment_only",
+      "val_accuracy": 0.7029,
+      "val_macro_f1": 0.6478,
+      "val_sarcasm_f1": 0.5655
+    },
+    {
+      "name": "qwen25_14b_instruct (14.7B 4-bit NF4 QLoRA, ep 2)",
+      "view": "comment_only",
+      "val_accuracy": 0.7560,
+      "val_macro_f1": 0.7393,
+      "val_sarcasm_f1": 0.5180
+    },
+    {
+      "name": "qwen25_14b_instruct (14.7B 4-bit NF4 QLoRA, ep 2)",
+      "view": "context_full",
+      "val_accuracy": 0.7705,
+      "val_macro_f1": 0.7525,
+      "val_sarcasm_f1": 0.5519
+    },
+    {
+      "name": "qwen25_14b_instruct (14.7B 4-bit NF4 QLoRA, ep 2)",
+      "view": "avg_comment_context",
+      "val_accuracy": 0.7766,
+      "val_macro_f1": 0.7599,
+      "val_sarcasm_f1": null
+    }
+  ],
+  "ensembles_and_distilled_student_val_n828": [
+    {
+      "name": "Comment-Only 4-Family + tweet_model (strict NB02 parity)",
+      "val_accuracy": 0.7717,
+      "val_macro_f1": 0.7493,
+      "gain_f1_vs_deployed": 0.0515,
+      "bootstrap_95_ci_f1": [0.0221, 0.0805],
+      "statistically_significant": true
+    },
+    {
+      "name": "Post-Only 4-Family Ensemble ([POST] + [COMMENT])",
+      "val_accuracy": 0.7850,
+      "val_macro_f1": 0.7647,
+      "val_sarcasm_f1": 0.5459,
+      "gain_f1_vs_deployed": 0.0669,
+      "bootstrap_95_ci_f1": [0.0367, 0.0985],
+      "statistically_significant": true
+    },
+    {
+      "name": "Context-Full 4-Family Ensemble ([POST] + [PARENT] + [COMMENT])",
+      "val_accuracy": 0.7826,
+      "val_macro_f1": 0.7657,
+      "val_sarcasm_f1": 0.5673,
+      "gain_f1_vs_deployed": 0.0679,
+      "bootstrap_95_ci_f1": [0.0392, 0.0992],
+      "statistically_significant": true
+    },
+    {
+      "name": "Dual-View 3-Family Ensemble (Qwen14B + SeaLLM7B + XLM-R-Large)",
+      "val_accuracy": 0.7850,
+      "val_macro_f1": 0.7677,
+      "gain_f1_vs_deployed": 0.0699,
+      "statistically_significant": true
+    },
+    {
+      "name": "Distilled XLM-T Student (<=1.1 GB, Post-only)",
+      "val_accuracy": 0.7355,
+      "val_macro_f1": 0.7222,
+      "val_sarcasm_f1": 0.5608,
+      "gain_f1_vs_deployed": 0.0244,
+      "bootstrap_95_ci_f1": [-0.0053, 0.0549],
+      "approx_size_gb": 1.1
+    },
+    {
+      "name": "Distilled XLM-T Student (<=1.1 GB, Multi-view)",
+      "val_accuracy": 0.7452,
+      "val_macro_f1": 0.7302,
+      "val_sarcasm_f1": 0.5170,
+      "gain_f1_vs_deployed": 0.0324,
+      "bootstrap_95_ci_f1": [0.0025, 0.0629],
+      "statistically_significant": true,
+      "approx_size_gb": 1.1
+    }
+  ],
+  "live_hf_zero_drift_upgrade": {
+    "repo": "ttanhs/malay-english-sentiment",
+    "method": "Frozen-backbone linear sarcasm head (6.3 KB) on deployed tweet_model CLS + post-hoc Temperature Scaling fit on Val",
+    "sentiment_locked_test_accuracy": 0.6985,
+    "sentiment_locked_test_macro_f1": 0.6981,
+    "temperature": 1.2363,
+    "val_ece_before": 0.0758,
+    "val_ece_after": 0.0306,
+    "test_ece_before": 0.0708,
+    "test_ece_after": 0.0374,
+    "sarcasm_threshold": 0.5,
+    "sarcasm_val_f1": 0.5940,
+    "sarcasm_test_f1": 0.5107
+  },
+  "bayes_ceiling_and_subgroup_audit": {
+    "code_mixed_accuracy": 0.8148,
+    "code_mixed_f1": 0.8050,
+    "short_replies_le3_words_accuracy": 0.8317,
+    "no_corrupted_emoji_accuracy": 0.7973,
+    "corrupted_emoji_accuracy": 0.7542,
+    "sarcastic_subgroup_accuracy": 0.7890,
+    "four_family_unanimous_rate": 0.750,
+    "four_family_unanimous_accuracy": 0.8486,
+    "unanimous_high_conf_label_noise_suspects_count": 55,
+    "unanimous_high_conf_label_noise_suspects_pct": 0.066,
+    "clean_subset_accuracy_estimate": 0.8420,
+    "three_family_oracle_accuracy": 0.8575
+  }
+}
