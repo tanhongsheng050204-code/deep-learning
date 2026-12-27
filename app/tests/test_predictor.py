@@ -1,0 +1,145 @@
+"""Unit tests for SentimentModel validation, prediction, and explanation logic."""
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import torch
+
+import predictor
+from predictor import LABELS, MAX_EXPLAINED_WORDS, ModelError, SentimentModel
+
+APP_PREPROCESSING = Path(predictor.__file__).with_name("preprocessing.py")
+
+
+class FakeBatch(dict):
+    def to(self, device):
+        return self
+
+
+class FakeTokenizer:
+    def __call__(self, texts, truncation=True, max_length=128, padding=True, return_tensors=None):
+        if isinstance(texts, str):
+            return {"input_ids": list(range(len(texts.split())))}
+        return FakeBatch({"texts": texts})
+
+
+class FakeModel:
+    def __init__(self, id2label=None):
+        labels = id2label or {i: label for i, label in enumerate(LABELS)}
+        self.config = SimpleNamespace(id2label=labels, num_labels=len(labels))
+
+    def to(self, device):
+        return self
+
+    def eval(self):
+        return self
+
+    def __call__(self, texts):
+        # Assign higher positive logit when "bagus" is present, negative when "teruk" is present.
+        rows = []
+        for text in texts:
+            words = text.lower().split()
+            if "bagus" in words:
+                rows.append([-1.0, 0.0, 2.0])
+            elif "teruk" in words:
+                rows.append([2.0, 0.0, -1.0])
+            else:
+                rows.append([0.0, 1.0, 0.0])
+        return SimpleNamespace(logits=torch.tensor(rows, dtype=torch.float32))
+
+
+def make_model_dir(tmp_path, *, max_length=128, preprocessing_text=None, with_test_results=False):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    for name in ("config.json", "model.safetensors", "tokenizer.json"):
+        (tmp_path / name).write_text("{}", encoding="utf-8")
+    (tmp_path / "results.json").write_text(
+        json.dumps({"config": {"name": "tweet_model", "model": "fake", "max_length": max_length},
+                    "best_epoch": 2, "history": []}),
+        encoding="utf-8",
+    )
+    text = (APP_PREPROCESSING.read_text(encoding="utf-8")
+            if preprocessing_text is None else preprocessing_text)
+    (tmp_path / "preprocessing.py").write_text(text, encoding="utf-8")
+    if with_test_results:
+        (tmp_path / "test_results.json").write_text(
+            json.dumps({"accuracy": 0.70, "macro_f1": 0.70}), encoding="utf-8"
+        )
+    return tmp_path
+
+
+def patch_transformers(monkeypatch, id2label=None):
+    monkeypatch.setattr(predictor.AutoTokenizer, "from_pretrained",
+                        lambda folder: FakeTokenizer())
+    monkeypatch.setattr(predictor.AutoModelForSequenceClassification, "from_pretrained",
+                        lambda folder: FakeModel(id2label=id2label))
+
+
+def test_missing_required_files_raises_model_error(tmp_path):
+    with pytest.raises(ModelError, match="Missing from"):
+        SentimentModel(tmp_path)
+
+
+def test_mismatched_preprocessing_raises_model_error(tmp_path):
+    make_model_dir(tmp_path, preprocessing_text="def clean_text(x): return x\n")
+    with pytest.raises(ModelError, match="different preprocessing.py"):
+        SentimentModel(tmp_path)
+
+
+def test_unexpected_label_order_raises_model_error(tmp_path, monkeypatch):
+    make_model_dir(tmp_path)
+    patch_transformers(monkeypatch, id2label={0: "pos", 1: "neu", 2: "neg"})
+    with pytest.raises(ModelError, match="Expected the classes"):
+        SentimentModel(tmp_path)
+
+
+def test_loads_optional_test_results(tmp_path, monkeypatch):
+    patch_transformers(monkeypatch)
+    no_test = make_model_dir(tmp_path / "no_test")
+    (tmp_path / "with_test").mkdir()
+    with_test = make_model_dir(tmp_path / "with_test", with_test_results=True)
+
+    assert SentimentModel(no_test).test_results is None
+    assert SentimentModel(with_test).test_results == {"accuracy": 0.70, "macro_f1": 0.70}
+
+
+def test_predict_batches_and_reports_progress(tmp_path, monkeypatch):
+    make_model_dir(tmp_path)
+    patch_transformers(monkeypatch)
+    model = SentimentModel(tmp_path)
+
+    progress = []
+    probs = model.predict(["teruk sekali", "biasa sahaja", "bagus betul"],
+                          batch_size=2, on_progress=progress.append)
+    assert len(probs) == 3
+    assert all(pytest.approx(sum(row), abs=1e-5) == 1.0 for row in probs)
+    assert probs[0][0] > probs[0][2]  # negative
+    assert probs[1][1] > probs[1][0]  # neutral
+    assert probs[2][2] > probs[2][0]  # positive
+    assert progress == [pytest.approx(2 / 3), pytest.approx(1.0)]
+
+
+def test_is_cut_off_checks_max_length(tmp_path, monkeypatch):
+    make_model_dir(tmp_path, max_length=4)
+    patch_transformers(monkeypatch)
+    model = SentimentModel(tmp_path)
+
+    assert not model.is_cut_off("one two three four")
+    assert model.is_cut_off("one two three four five")
+
+
+def test_explain_handles_single_word_multi_word_and_word_cap(tmp_path, monkeypatch):
+    make_model_dir(tmp_path)
+    patch_transformers(monkeypatch)
+    model = SentimentModel(tmp_path)
+
+    probs = model.predict(["bagus"])[0]
+    assert model.explain("bagus", probs) == []
+
+    probs = model.predict(["sangat bagus"])[0]
+    influence = dict(model.explain("sangat bagus", probs))
+    assert influence["bagus"] > influence["sangat"]
+
+    long_text = " ".join(["kata"] * (MAX_EXPLAINED_WORDS + 15))
+    long_probs = model.predict([long_text])[0]
+    assert len(model.explain(long_text, long_probs)) == MAX_EXPLAINED_WORDS
