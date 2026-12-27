@@ -1,84 +1,93 @@
 # Malay–English Code-Mixed Social Media Sentiment Classification in the Malaysian Public Security Domain
 
-**Course:** SAIA 2153 — Deep Learning  
-**Group:** G04  
-**Repository:** https://github.com/tanhongsheng050204-code/deep-learning  
-**Live Application:** https://malay-english-sentiment.streamlit.app  
-**Trained Model:** https://huggingface.co/ttanhs/malay-english-sentiment  
-**Date:** December 2026  
+**UNIVERSITI TEKNOLOGI MALAYSIA — Faculty of Artificial Intelligence**  
+**GROUP PROJECT REPORT — SEMESTER 1, SESSION 2026/2027**
 
-| Member Name | Matric Number | Role / Contribution |
-|---|---|---|
-| *(Member 1 — fill in)* | *(Matric No.)* | Data preparation, baseline & controlled experiments |
-| *(Member 2 — fill in)* | *(Matric No.)* | Final evaluation, model improvement (5-fold CV) |
-| *(Member 3 — fill in)* | *(Matric No.)* | Streamlit deployment, testing & explainability |
-| *(Member 4 — fill in)* | *(Matric No.)* | Error analysis, documentation & report |
+| Field | Details |
+|---|---|
+| **Course Code** | SAIA 2153 |
+| **Course Name** | Deep Learning |
+| **Programme** | Bachelor of Artificial Intelligence |
+| **Group** | Group G04 |
+| **Class Section** | Section 03 |
+| **Lecturer's Name** | *(Fill in SAIA 2153 Lecturer's Name)* |
+| **Submission Date** | December 2026 |
+| **GitHub Repository** | https://github.com/tanhongsheng050204-code/deep-learning |
+| **Live Web Application** | https://malay-english-sentiment.streamlit.app |
+| **Published Model** | https://huggingface.co/ttanhs/malay-english-sentiment |
 
----
-
-## Abstract
-
-Malaysian social media discourse frequently blends Malay, English, colloquial slang, and sarcasm within a single comment—especially during public security events such as floods, scams, protests, and economic policy debates. Standard monolingual sentiment classifiers struggle with this code-mixed, informal text. In this project, we develop, rigorously evaluate, and deploy an end-to-end deep learning system for three-class sentiment classification (`negative`, `neutral`, `positive`) on the Zenodo Malay–English public security dataset (Md Suhaimin & Ahmad Hijazi, 2024; 9,819 cleaned comments across 493 posts). To prevent thread-level data leakage, we partition the data using 10-fold `StratifiedGroupKFold` grouped by source post (8,175 train / 828 validation / 816 held-out test) and lock the test set until final model selection. Starting from a `distilbert-base-multilingual-cased` baseline (validation macro-F1 `0.632`), we conduct controlled single-variable experiments testing inverse-frequency class weights (`0.620`, Δ `-0.012`) and a tweet-pretrained multilingual transformer, `cardiffnlp/twitter-xlm-roberta-base` (XLM-T, `0.698`, Δ `+0.066`, 95% cluster-bootstrap CI `+0.029` to `+0.106`). A second round of 5-fold cross-validation comparing XLM-T against a sentiment-pretrained XLM-T (`0.686`) and `mesolitica/malaysian-debertav2-base` (`0.562`), plus 3-seed weight averaging (`0.680`), confirmed that the original fine-tuned XLM-T remains strongest. On the unseen held-out test set, our chosen model achieves **69.9% accuracy** and **0.698 macro-F1** (95% CI `0.657`–`0.725`), outperforming the majority-class baseline (`0.186` macro-F1) by `+0.512` macro-F1 with balanced performance across Malay (`70.5%`) and code-mixed (`70.6%`) comments. We deploy the final model publicly on Hugging Face and Streamlit Community Cloud with leave-one-out word-influence explanations, batch CSV processing, defensive input validation, and automated unit tests.
-
----
-
-## 1. Introduction & Problem Statement
-
-Public agencies, disaster responders, and community researchers in Malaysia rely on social media comments to gauge public sentiment during time-sensitive events such as flash floods, infrastructure disruptions, scams, and public policy announcements. However, analysing Malaysian social media at scale presents four intertwined natural language processing (NLP) challenges:
-
-1. **Bilingual code-mixing ("Manglish"):** Users routinely switch between Malay and English within a single sentence and mix informal abbreviations (*tak*, *xckp*, *bnjir*, *diorg*, *kt*).
-2. **Sarcasm and irony:** Nearly a quarter of comments in public security threads are sarcastic, often using positive surface words (*"Wah bagus sangat, jalan baru siap dah berlubang"*) to express negative sentiment.
-3. **Class imbalance and thread correlation:** Negative comments outnumber neutral comments by more than 1.6×, and comments replying to the same post share event context and vocabulary—creating a severe risk of inflated evaluation scores if comments from the same post are split across train and test sets.
-4. **Deployment reliability:** A research notebook alone is not usable by non-technical stakeholders; real-world deployment requires identical train/serve preprocessing, safe handling of untrusted public text and CSV uploads, transparent confidence indicators, and explainable outputs.
-
-### Project Objectives
-- Prepare a clean, leak-free train/validation/test benchmark from a public Malaysian bilingual sentiment dataset.
-- Train a multilingual transformer baseline and run controlled, single-variable experiments with statistical uncertainty quantification (post-clustered bootstrapping).
-- Evaluate the single chosen model once on the locked held-out test set and perform qualitative error analysis.
-- Package and deploy the model in an accessible, well-tested web application with responsible-use guardrails.
+| Student Name | Matric Number |
+|---|---|
+| 1. Tan Hong Sheng | A25AI5005 |
+| 2. *(Group Member 2 Name)* | *(Matric No. 2)* |
+| 3. *(Group Member 3 Name)* | *(Matric No. 3)* |
+| 4. *(Group Member 4 Name)* | *(Matric No. 4)* |
 
 ---
 
-## 2. Dataset & Exploratory Data Analysis
+## Table of Contents
 
-### 2.1 Dataset Source & Integrity
-We use the *Annotated Dataset for Bilingual Code-Mixed English–Malay Sentiment Analysis and Sarcasm Detection in Public Security Domain* (Md Suhaimin & Ahmad Hijazi, 2024; Zenodo `doi:10.5281/zenodo.11642494`, CC BY 4.0). Both `download_data.py` and Notebook 02 verify the downloaded file (`annotated_bicodemix_publicsa_v2.csv`) against the Zenodo-published MD5 checksum (`0a388753e8f8a08928f29d45ed46a129`). Usernames, likes, and timestamps are excluded at load time.
+1. [Introduction](#1-introduction)
+   - [1.1 Problem Statement](#11-problem-statement)
+   - [1.2 Dataset Collection and Exploratory Analysis](#12-dataset-collection-and-exploratory-analysis)
+   - [1.3 Real-World Applications](#13-real-world-applications)
+2. [Methodology](#2-methodology)
+   - [2.1 Pipeline Architecture and Data Leakage Boundaries](#21-pipeline-architecture-and-data-leakage-boundaries)
+   - [2.2 Preprocessing and Post-Grouped Data Splitting](#22-preprocessing-and-post-grouped-data-splitting)
+   - [2.3 Model Selection, Transformer Architectures, and Controlled Experiments](#23-model-selection-transformer-architectures-and-controlled-experiments)
+   - [2.4 Explainable AI (Leave-One-Out Attribution) and Hardened Deployment Setup](#24-explainable-ai-leave-one-out-attribution-and-hardened-deployment-setup)
+3. [Results and Discussion](#3-results-and-discussion)
+   - [3.1 Controlled Experiments, Cross-Validation, and Model Selection Results](#31-controlled-experiments-cross-validation-and-model-selection-results)
+   - [3.2 Final Held-Out Test Evaluation](#32-final-held-out-test-evaluation)
+   - [3.3 Explainable AI Interpretation, Deployment Verification, and Error Analysis](#33-explainable-ai-interpretation-deployment-verification-and-error-analysis)
+   - [3.4 Pipeline Challenges and Lessons Learned](#34-pipeline-challenges-and-lessons-learned)
+4. [Conclusion](#4-conclusion)
+5. [References](#5-references)
+6. [Appendix](#6-appendix)
+   - [Appendix A: AI Prompts Used](#appendix-a-ai-prompts-used)
+   - [Appendix B: Declaration of AI Usage](#appendix-b-declaration-of-ai-usage)
+   - [Appendix C: Member Contribution Statement](#appendix-c-member-contribution-statement)
+   - [Appendix D: Dataset Attribution, Pinned Model Checkpoints, and Environment](#appendix-d-dataset-attribution-pinned-model-checkpoints-and-environment)
 
-- **Raw rows:** 10,000 comments across **493** distinct posts / search batches
-- **Missing majority sentiment label:** 162 comments dropped (9,838 remaining)
-- **Empty, duplicate, or conflicting-label comments:** 19 comments dropped after normalisation
-- **Final clean dataset:** **9,819 comments** across 3 classes (`negative`, `neutral`, `positive`)
+---
 
-### 2.2 Class, Language, and Sarcasm Distributions
+## 1. Introduction
 
-![Comments per sentiment class and per language](../results/figures/class_and_language_distribution.png)  
-*Figure 1: Distribution of sentiment classes and languages across the labelled dataset.*
+### 1.1 Problem Statement
 
-Before deduplication (n = 9,838), the class distribution is moderately imbalanced: **negative** accounts for 4,197 comments (42.7%), **positive** for 3,072 (31.2%), and **neutral** for 2,569 (26.1%). Malay is the dominant language (~66%), followed by code-mixed Malay–English (~23%) and English (~10%).
+Public sentiment analysis on Malaysian social media is a practical natural language processing (NLP) task with direct value for emergency agencies, civil authorities, and policy researchers. During fast-moving public security incidents—such as monsoon floods, road infrastructure failures, online scams, enforcement operations, and cost-of-living debates—thousands of public comments appear across Facebook, X (Twitter), and TikTok within hours. Manually reading and triaging these public threads is slow, labour-intensive, and inconsistent across analysts [1].
 
-**Table 1: Sentiment share within each language (row-normalised)**
+Automating sentiment classification in Malaysia is substantially more difficult than standard English sentiment benchmarking for four intertwined reasons: (1) bilingual code-mixing ("Manglish") combining Malay, English, and informal abbreviations (*tak*, *xckp*, *bnjir*, *diorg*, *kt*, *bru*); (2) pervasive sarcasm, with nearly a quarter of public security comments pairing positive surface phrasing (*"Wah bagus sangat, jalan baru siap dah berlubang"*) with negative pragmatic intent; (3) class imbalance (negative comments outnumber neutral by >1.6×) combined with thread-level correlation across replies under the same post, creating severe data leakage if split randomly; and (4) deployment safety requirements, including identical train/serve preprocessing, defensive handling of untrusted public text and CSV uploads, transparent confidence indicators, and human-interpretable explanations.
 
-| Language | Negative | Neutral | Positive |
-|---|---:|---:|---:|
-| Code-mixed | 43.3% | 28.1% | 28.6% |
-| English | 33.6% | 31.7% | 34.7% |
-| Malay | 43.8% | 24.6% | 31.6% |
+To address these challenges systematically, this project designs, executes, evaluates, and deploys an end-to-end deep learning sentiment classification pipeline on the open Malay–English public security dataset by Md Suhaimin and Ahmad Hijazi [1] (9,819 cleaned comments across 493 posts). The study pursues four objectives: **(i)** establish a leak-free, reproducible benchmark using post-grouped stratified splitting and shared light preprocessing; **(ii)** train a multilingual DistilBERT baseline and conduct controlled single-variable experiments—followed by a second-round 5-fold cross-validation and weight-averaging study—supported by post-clustered bootstrap confidence intervals; **(iii)** evaluate the single chosen model once on the locked held-out test set and diagnose high-confidence failure modes; and **(iv)** deploy the final model publicly on Hugging Face and Streamlit Community Cloud with leave-one-out word-influence explainability (XAI), security hardening, and automated continuous integration (CI) testing.
 
-**Table 2: Sentiment distribution by sarcasm label**
+### 1.2 Dataset Collection and Exploratory Analysis
 
-| Sarcasm Label | Negative | Neutral | Positive | Total |
+This study uses the *Annotated Dataset for Bilingual Code-Mixed English–Malay Sentiment Analysis and Sarcasm Detection in Public Security Domain* published on Zenodo under CC BY 4.0 [1]. Both `download_data.py` and Notebook 02 verify `annotated_bicodemix_publicsa_v2.csv` against its published MD5 checksum (`0a388753e8f8a08928f29d45ed46a129`). Personal metadata fields (usernames, likes, timestamps) are never loaded. From **10,000 raw comments** across **493 distinct posts**, 162 rows lacking a majority sentiment label are dropped (leaving 9,838 labelled comments), and 19 empty, duplicate, or conflicting-label comments are dropped after normalisation, yielding **9,819 unique clean comments**.
+
+![Class and language distribution](../results/figures/class_and_language_distribution.png)  
+**Figure 1:** Distribution of sentiment classes (left) and language categories (right) across the 9,838 labelled comments.
+
+**Table 1:** Row-normalised sentiment share within each language category (n = 9,838)
+
+| Language | Negative | Neutral | Positive | Approx. Share of Corpus |
+|---|---:|---:|---:|---:|
+| Malay | 43.8% | 24.6% | 31.6% | 66.6% (6,557) |
+| Code-mixed (Malay–English) | 43.3% | 28.1% | 28.6% | 23.2% (2,281) |
+| English | 33.6% | 31.7% | 34.7% | 10.2% (1,000) |
+
+**Table 2:** Sentiment distribution by annotator sarcasm label (n = 9,838)
+
+| Sarcasm Annotation | Negative | Neutral | Positive | Total |
 |---|---:|---:|---:|---:|
 | Non-sarcastic (`notsarc`) | 2,506 | 2,569 | 2,441 | 7,516 |
 | Sarcastic (`sarc`) | 1,691 | 0 | 631 | 2,322 |
-
-Two patterns stand out: (i) Malay and code-mixed comments lean heavily negative (~43–44%), whereas English comments are nearly balanced across all three classes; and (ii) **no sarcastic comment is labelled neutral**—72.8% of sarcastic comments are negative and 27.2% are positive.
-
-### 2.3 Comment Length Analysis
+| **Total** | **4,197 (42.7%)** | **2,569 (26.1%)** | **3,072 (31.2%)** | **9,838** |
 
 ![Comment length histogram](../results/figures/comment_length.png)  
-*Figure 2: Distribution of comment lengths in words across the dataset.*
+**Figure 2:** Distribution of comment word counts across the dataset (overall median 11 words; maximum 61 words).
 
-**Table 3: Comment word-count statistics by sentiment class**
+**Table 3:** Comment length statistics (words) grouped by sentiment class
 
 | Sentiment | Count | Mean | Std | Min | 25% | Median | 75% | Max |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -86,225 +95,276 @@ Two patterns stand out: (i) Malay and code-mixed comments lean heavily negative 
 | Neutral | 2,569 | 12.7 | 11.0 | 1 | 5 | 9 | 17 | 61 |
 | Positive | 3,072 | 14.6 | 10.6 | 1 | 6 | 12 | 21 | 53 |
 
-Because the longest comment in the dataset is 61 words (median 9–12 words), setting `max_length = 128` subword tokens covers virtually the entire dataset without truncation while keeping GPU training and CPU inference fast.
+Because the longest comment contains only 61 words, setting `max_length = 128` subword tokens covers virtually the entire dataset without truncation while keeping GPU training and CPU inference fast.
+
+### 1.3 Real-World Applications
+
+#### 1.3.1 Domain 1: Emergency Response and Public Agency Situation Monitoring
+During floods, landslides, road closures, and power outages, agencies (NADMA, Bomba, PDRM, municipal councils) receive thousands of bilingual citizen replies on official social media posts.
+1. **Operational Benefits:** Batch CSV classification (up to 1,000 comments per upload) summarises public sentiment in seconds, helping responders distinguish gratitude and informational queries from acute frustration spikes across both Malay and code-mixed communities.
+2. **Potential Deployment Risks:** Sarcastic complaints containing surface praise can be misclassified as positive with high confidence; non-Latin scripts (Chinese, Tamil, Jawi) or emerging slang outside the 2022–2024 corpus can degrade accuracy; using sentiment labels to profile individuals creates privacy and fairness harm.
+3. **Mitigation Strategies:** Enforce a 60% confidence gate flagging uncertain rows as *"Unsure, check by hand"*, reject non-Latin scripts explicitly instead of guessing silently, display leave-one-out word-influence highlights for analyst verification, and restrict usage to aggregate trend monitoring with human review.
+
+#### 1.3.2 Domain 2: Public Policy Feedback Analytics and Community Sentiment Dashboards
+Government policy teams, media researchers, and civil society groups track citizen reactions to budget measures, food security, subsidies, and enforcement operations.
+- **Operational Benefits:** Reproducible, zero-cost alternative to monolingual commercial APIs that fail on Manglish, exporting CSV sentiment distributions with class probabilities and word-level attribution.
+- **Potential Deployment Risks:** Factual policy observations containing negatively associated terms (*tak cukup*, *import padi*) can be pulled toward negative sentiment, inflating apparent hostility; untrusted public comments may carry XSS payloads or Excel formula prefixes (`=`, `+`, `-`, `@`).
+- **Mitigation Strategies:** Report uncertainty intervals alongside aggregate counts, sample human-verified comments per bucket, escape all rendered HTML, neutralise spreadsheet formula prefixes on CSV export, and never persist user-submitted text.
 
 ---
 
-## 3. Data Preprocessing & Leak-Free Splitting
+## 2. Methodology
 
-### 3.1 Shared Light Preprocessing (`preprocessing.py`)
-Aggressive text cleaning (lowercasing, stopword removal, stemming) strips away capitalisation, colloquial Malay particles (*lah*, *pun*, *tak*), and punctuation cues that carry sentiment. We therefore apply minimal, deterministic cleaning implemented in a single module (`preprocessing.py`) shared identically between training and the Streamlit app:
+### 2.1 Pipeline Architecture and Data Leakage Boundaries
 
-1. **URLs** (`https?://...`, `www....`) → `http` (prevents memorising domains).
-2. **User mentions** (`@username`) → `@user` (prevents memorising accounts).
-3. **Emojis** → `??`. Inspection of the Zenodo CSV revealed that most emojis were already corrupted into `??` during original dataset publication; mapping live emojis to `??` ensures train/serve consistency, at the known cost that the model cannot distinguish positive from negative emojis.
-4. **Whitespace** collapsed to single spaces.
+All experiments ran on a Google Colab NVIDIA Tesla T4 GPU with pinned software versions (Python 3.13.18, PyTorch 2.14.1+cu130 [9], Transformers 5.24.1 [10], scikit-learn 1.6.1 [11], pandas 2.2.3, NumPy 2.4.6), pinned Hugging Face revisions, and fixed `SEED = 42`.
 
-Deduplication removes 19 comments whose lowercased, punctuation-stripped text is empty, duplicated, or appears with conflicting sentiment labels.
+![End-to-end pipeline architecture](../results/figures/pipeline_architecture.png)  
+**Figure 3:** End-to-end deep learning pipeline covering data integrity, post-grouped splitting, Round 1 controlled experiments, Round 2 5-fold CV, one-time locked test evaluation, and hardened XAI deployment.
 
-### 3.2 Group-Stratified Splitting
-Comments posted under the same thread/post discuss the same incident and often reply directly to one another. Randomly splitting comments would leak thread-specific vocabulary from training into evaluation. We therefore use `StratifiedGroupKFold(n_splits=10, shuffle=True, random_state=42)` grouped by `post`:
-- **Fold 0 → Test** (locked until final model selection)
-- **Fold 1 → Validation** (used to compare all experiments)
-- **Folds 2–9 → Training**
+**Data Leakage Boundaries:** (1) Normalised duplicates and conflicting-label comments are dropped before splitting; (2) grouping by `post` keeps entire discussion threads inside a single split; (3) automated assertions verify zero overlapping posts and zero overlapping cleaned texts across train, validation, and test; (4) all model selection, checkpointing, and 5-fold CV tuning use train/validation data only; and (5) Notebook 03 records `final_test_results.json` and raises an assertion error if a second model tries to evaluate on the test set.
 
-An automated assertion verifies **zero overlapping posts and zero overlapping cleaned texts** across all three splits.
+### 2.2 Preprocessing and Post-Grouped Data Splitting
 
-**Table 4: Dataset split summary**
+**Table 4:** Leak-free post-grouped split summary (`StratifiedGroupKFold`, `n_splits=10`, `seed=42`)
 
-| Split | Comments | Posts | Negative | Neutral | Positive | Malay | English | Code-mixed |
+| Split | Comments | Posts | Neg % | Neu % | Pos % | Malay % | Eng % | Code-Mix % |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Train | 8,175 | 400 | 42.3% | 25.8% | 32.0% | 66.2% | 10.5% | 23.4% |
-| Validation | 828 | 47 | 50.5% | 23.7% | 25.8% | 75.4% | 8.3% | 16.3% |
-| Test | 816 | 46 | 38.7% | 31.6% | 29.7% | 63.1% | 8.1% | 28.8% |
+| Training (Folds 2–9) | 8,175 | 400 | 42.3% | 25.8% | 32.0% | 66.2% | 10.5% | 23.4% |
+| Validation (Fold 1) | 828 | 47 | 50.5% | 23.7% | 25.8% | 75.4% | 8.3% | 16.3% |
+| Test — Locked (Fold 0) | 816 | 46 | 38.7% | 31.6% | 29.7% | 63.1% | 8.1% | 28.8% |
+| **Total** | **9,819** | **493** | **42.7%** | **26.1%** | **31.2%** | **66.7%** | **10.1%** | **23.2%** |
+
+**Table 5:** Preprocessing rules and leakage-prevention controls (`preprocessing.py`)
+
+| Pipeline Step | Exact Configuration / Rule |
+|---|---|
+| URL normalisation | Replace `https?://\S+` and `www.\S+` with `http` |
+| Mention anonymisation | Replace `@[\w.-]*\w` with `@user` |
+| Emoji alignment | Replace Unicode emoji sequences with `??` to match Zenodo CSV encoding |
+| Whitespace & casing | Collapse whitespace to single spaces; preserve casing, punctuation, and slang |
+| Deduplication | Drop 19 empty, duplicate, or conflicting-label comments |
+| Leak-free splitting | 10-fold `StratifiedGroupKFold` grouped by `post`; assert zero post/text overlap |
+
+### 2.3 Model Selection, Transformer Architectures, and Controlled Experiments
+
+**Table 6:** Pretrained transformer architectures evaluated across Rounds 1 and 2
+
+| Role / Run | Hugging Face Checkpoint (Pinned) | Layers / Params | Tokeniser | Pretraining Domain |
+|---|---|---|---|---|
+| Baseline & Exp A | `distilbert-base-multilingual-cased` [4] | 6L / ~135M | WordPiece (119k) | 104-language Wikipedia |
+| Exp B / `current` | `cardiffnlp/twitter-xlm-roberta-base` (`b3ec497`) [2, 3] | 12L / ~278M | SentencePiece BPE (250k) | 100-lang CommonCrawl + 198M tweets |
+| Round 2: `sentiment_start` | `cardiffnlp/twitter-xlm-roberta-base-sentiment` (`48de035`) [2] | 12L / ~278M | SentencePiece BPE (250k) | XLM-T fine-tuned on 8-lang tweet sentiment |
+| Round 2: `malaysian` | `mesolitica/malaysian-debertav2-base` (`14a359f`) [5, 6] | 12L / ~114M | SentencePiece (32k) | Malaysian web, news, and local text |
+
+**Table 7:** Shared training configuration and evaluation metrics
+
+| Hyperparameter / Setting | Value & Justification |
+|---|---|
+| Optimiser & Regularisation | AdamW [7], `lr = 2e-5`, `weight_decay = 0.01` |
+| LR Schedule | 10% linear warmup + linear decay to 0 |
+| Batching & Length | `batch_size = 32`, dynamic padding, `max_length = 128`, 3 epochs, `seed = 42` |
+| Loss Function | Multi-class cross-entropy: $\mathcal{L}(x, y) = -w_y \log p(y \mid x)$ ($w_y = 1$ unweighted; $w_y = N/(3 N_y)$ in Exp A) |
+| Primary Metric | $\text{Macro-F1} = \frac{1}{3} \sum_{c=0}^{2} \frac{2\,\text{TP}_c}{2\,\text{TP}_c + \text{FP}_c + \text{FN}_c}$ |
+| Uncertainty Quantification | 1,000-round post-clustered bootstrap 95% confidence interval [12] |
+
+### 2.4 Explainable AI (Leave-One-Out Attribution) and Hardened Deployment Setup
+
+In `app/predictor.py`, leave-one-out word-influence attribution measures each word $w_i$'s marginal contribution to the predicted class $y^* = \arg\max_c P(c \mid x)$ (capped at 80 words):
+
+$$\Delta_i = P(y^* \mid x) - P(y^* \mid x_{-i})$$
+
+Positive $\Delta_i$ shades $w_i$ toward $y^*$; negative $\Delta_i$ marks $w_i$ with a dashed underline opposing $y^*$.
+
+**Table 8:** Deployed Streamlit application architecture, security controls, and test coverage (`app/`)
+
+| Module | Core Responsibility & Security / Reliability Controls |
+|---|---|
+| `app.py` | Three-tab UI (*One comment*, *Many comments*, *About*), Altair probability chart, cached model loading, unsure (`<60%`) & truncation (`>128` tokens) warnings |
+| `predictor.py` | `SentimentModel` loader, exact `preprocessing.py` parity enforcement, label-order check, batched inference, leave-one-out XAI |
+| `preprocessing.py` | Shared `clean_text()` identical to Notebook 02 |
+| `inputs.py` | Comment validation (empty, `>2,000` chars, link/emoji-only, `<50%` Latin script) & safe CSV ingestion (`≤50` cols checked row-by-row, `≤1,000` rows, UTF-8/cp1252) |
+| `display.py` | XSS-safe HTML escaping for XAI highlights; apostrophe prefix on leading `=`, `+`, `-`, `@` in CSV exports |
+| `download.py` | Downloads required model artifacts (including `test_results.json`) from Hugging Face Hub |
+| `tests/` + CI | Six `pytest` modules automated via `.github/workflows/tests.yml` |
 
 ---
 
-## 4. Methodology & Experimental Design
+## 3. Results and Discussion
 
-### 4.1 Environment & Training Protocol
-All models were trained on a Google Colab **NVIDIA Tesla T4 GPU** using Python 3.13.18, PyTorch 2.14.1+cu130, Hugging Face Transformers 5.24.1, scikit-learn 1.6.1, pandas 2.2.3, and NumPy 2.4.6. Every experiment shares fixed hyperparameters unless explicitly varied:
+### 3.1 Controlled Experiments, Cross-Validation, and Model Selection Results
 
-- **Optimiser & schedule:** AdamW (`lr = 2e-5`, `weight_decay = 0.01`) with linear warmup over the first 10% of steps followed by linear decay to zero.
-- **Batching & epochs:** `batch_size = 32`, `epochs = 3`, `max_length = 128`, `seed = 42`, dynamic padding via `DataCollatorWithPadding`.
-- **Primary metric & checkpointing:** **Macro-F1** (equal weight across negative, neutral, and positive classes so a model cannot score well by ignoring minority classes). The checkpoint from the epoch with highest validation macro-F1 is saved.
-- **Statistical testing:** Because comments are clustered within posts, we compute **95% cluster-bootstrap confidence intervals** (1,000 resamples of whole posts) for macro-F1 differences against the baseline.
-
-### 4.2 Round 1 — Controlled Single-Variable Experiments (Notebook 02)
-Each experiment copies the baseline configuration and changes **exactly one** variable (enforced programmatically via assertion):
-
-| Run | Pretrained Backbone | Class Weights | Research Question |
-|---|---|---|---|
-| **Baseline** | `distilbert-base-multilingual-cased` | No | How well does a compact 104-language transformer perform? |
-| **Experiment A** | `distilbert-base-multilingual-cased` | **Yes** (inverse frequency) | Does up-weighting rarer classes improve neutral/positive F1? |
-| **Experiment B** | **`cardiffnlp/twitter-xlm-roberta-base`** (XLM-T) | No | Does a larger multilingual model pretrained on ~198M tweets handle slang and code-mixing better? |
-
-*Note:* Experiment B changes both pretraining domain (tweets vs. Wikipedia) and capacity (XLM-RoBERTa-base ~278M parameters vs. mDistilBERT ~135M); this single-setting change cannot separate model size from tweet pretraining. All Hugging Face checkpoints are pinned to exact commit SHAs for reproducibility.
-
-### 4.3 Round 2 — Cross-Validation & Weight Averaging (Notebook 04)
-Because the validation split contains only 47 posts, we ran a second round of experiments strictly on the 8,175-comment training set using **5-fold post-grouped cross-validation** (never opening the test set), comparing:
-1. `current`: `cardiffnlp/twitter-xlm-roberta-base` (our Round 1 winner)
-2. `sentiment_start`: `cardiffnlp/twitter-xlm-roberta-base-sentiment` (XLM-T further pretrained on tweet sentiment in 8 other languages)
-3. `malaysian`: `mesolitica/malaysian-debertav2-base` (~114M-parameter DeBERTa-v2 pretrained on Malaysian text)
-
-We then trained the CV winner three times with different data-order seeds (`42`, `43`, `44`) and averaged their floating-point weights ("model soup") into a single model with identical inference cost, checking it against the saved `tweet_model` on the validation set.
-
----
-
-## 5. Experimental Results & Model Selection
-
-### 5.1 Baseline Performance
-On the 828-comment validation set, the `distilbert-base-multilingual-cased` baseline peaks at **epoch 2** (`val_loss = 0.7772`, `val_accuracy = 0.664`, `val_macro_f1 = 0.632`), substantially beating the majority-class dummy (`always guess negative`: accuracy `0.505`, macro-F1 `0.224`). By epoch 3, training loss drops from `0.7928` to `0.6648` while validation loss rises to `0.8312`, indicating classic overfitting.
+The `distilbert-base-multilingual-cased` baseline peaked at epoch 2 (`66.4%` accuracy, `0.632` macro-F1 vs. `50.5%` / `0.224` for always-negative) before overfitting at epoch 3 (`val_loss` rising `0.777 → 0.831`).
 
 ![Baseline learning curves](../results/figures/baseline_learning_curves.png)  
-*Figure 3: Baseline training/validation cross-entropy loss and validation macro-F1 across 3 epochs.*
+**Figure 4:** Baseline (`mDistilBERT`) training vs. validation cross-entropy loss (left) and validation macro-F1 (right).
 
 ![Baseline confusion matrix](../results/figures/baseline_confusion_matrix.png)  
-*Figure 4: Baseline row-normalised confusion matrix on the validation set.*
+**Figure 5:** Row-normalised validation confusion matrix for the `mDistilBERT` baseline (epoch 2).
 
-Per-class validation breakdown for the baseline shows strong negative recall (`0.801`, F1 `0.733`), weaker neutral performance (F1 `0.563`), and conservative positive recall (`0.481`, precision `0.792`, F1 `0.599`). By subgroup, validation accuracy is highest on Malay (`68.6%`, n=624), lower on code-mixed (`62.2%`, n=135), and lowest on English (`55.1%`, n=69).
+**Table 9:** Round 1 controlled experiment results on the validation set (n = 828 comments, 47 posts)
 
-### 5.2 Round 1 Controlled Comparison
-
-**Table 5: Validation results for Round 1 controlled experiments (n = 828, 47 posts)**
-
-| Model | Best Epoch | Accuracy | Macro-F1 | F1 Negative | F1 Neutral | F1 Positive | Train Time (min) | Macro-F1 Gain | 95% Bootstrap CI |
+| Model | Best Ep. | Acc. | Macro-F1 | F1 Neg | F1 Neu | F1 Pos | Time (m) | Gain | 95% Bootstrap CI |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Baseline (`mDistilBERT`) | 2 | 0.664 | 0.632 | 0.733 | 0.563 | 0.599 | 1.57 | — | — |
 | A: Class weights | 2 | 0.636 | 0.620 | 0.692 | 0.564 | 0.605 | 1.46 | -0.012 | -0.035 to +0.014 |
 | **B: Tweet model (XLM-T)** | **2** | **0.717** | **0.698** | **0.769** | **0.602** | **0.723** | **2.91** | **+0.066** | **+0.029 to +0.106** |
 
-![Validation F1 per class across experiments](../results/figures/experiments_f1_per_class.png)  
-*Figure 5: Validation per-class F1 scores comparing Baseline, Experiment A (class weights), and Experiment B (XLM-T).*
+![Per-class F1 across Round 1 experiments](../results/figures/experiments_f1_per_class.png)  
+**Figure 6:** Validation F1 per sentiment class comparing Baseline, Experiment A (class weights), and Experiment B (XLM-T).
 
-![Learning curves across experiments](../results/figures/experiments_learning_curves.png)  
-*Figure 6: Training and validation cross-entropy loss curves across all three Round 1 models.*
+![Learning curves across Round 1 experiments](../results/figures/experiments_learning_curves.png)  
+**Figure 7:** Training and validation cross-entropy loss across all three Round 1 models.
 
-![Confusion matrices across experiments](../results/figures/experiments_confusion_matrices.png)  
-*Figure 7: Row-normalised validation confusion matrices for Baseline, Experiment A, and Experiment B.*
+![Confusion matrices across Round 1 experiments](../results/figures/experiments_confusion_matrices.png)  
+**Figure 8:** Row-normalised validation confusion matrices for Baseline, Experiment A, and Experiment B.
 
-**Key findings from Round 1:**
-- **Experiment A (class weights) did not help:** Macro-F1 fell by `-0.012` (CI includes 0). While positive F1 nudged up `+0.006`, negative F1 dropped `-0.041`, lowering overall accuracy from `66.4%` to `63.6%`.
-- **Experiment B (XLM-T) delivered a clear, statistically significant improvement:** Macro-F1 rose by **`+0.066`** (95% CI `+0.029` to `+0.106`, strictly excluding 0), accuracy rose `+5.3` percentage points to `71.7%`, and **every single class improved**—especially positive F1 (`+0.124`, from `0.599` to `0.723`) and neutral F1 (`+0.039`, from `0.563` to `0.602`). All three models peaked at epoch 2 before overfitting in epoch 3.
+**Table 10:** Round 2 five-fold post-grouped CV results on training data (n = 8,175)
 
-### 5.3 Round 2 Improvement Attempt (5-Fold CV & Weight Averaging)
-
-**Table 6: 5-fold post-grouped cross-validation results on training set (n = 8,175)**
-
-| Candidate | Best Epoch | Accuracy | Macro-F1 | F1 Negative | F1 Neutral | F1 Positive | Gain vs. Current | 95% Bootstrap CI |
+| Candidate | Best Ep. | Acc. | Macro-F1 | F1 Neg | F1 Neu | F1 Pos | Gain | 95% Bootstrap CI |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| **`current` (XLM-T)** | 3 | **0.696** | **0.688** | 0.726 | **0.629** | 0.710 | — | — |
-| `sentiment_start` (XLM-T Sentiment) | 3 | 0.696 | 0.686 | **0.727** | 0.619 | **0.712** | -0.002 | -0.009 to +0.005 |
+| **`current` (XLM-T)** | **3** | **0.696** | **0.688** | **0.726** | **0.629** | **0.710** | — | — |
+| `sentiment_start` (XLM-T Sent.) | 3 | 0.696 | 0.686 | 0.727 | 0.619 | 0.712 | -0.002 | -0.009 to +0.005 |
 | `malaysian` (DeBERTa-v2-base) | 3 | 0.587 | 0.562 | 0.654 | 0.431 | 0.602 | -0.126 | -0.143 to -0.111 |
 
-Prior sentiment pretraining in 8 non-Malay languages (`sentiment_start`) was statistically indistinguishable from `current` (`-0.002`, CI includes 0), while `mesolitica/malaysian-debertav2-base` trailed substantially (`-0.126`, particularly weak on neutral F1 `0.431`)—likely because its smaller capacity and formal/general Malaysian pretraining corpus transfer less effectively to noisy social media tweets than XLM-T's 198M-tweet pretraining.
-
-**Table 7: Validation check of 3-seed weight averaging (3 epochs) vs. saved `tweet_model` (2 epochs)**
+**Table 11:** Validation comparison of 3-seed weight averaging (3 epochs) vs. saved `tweet_model` (epoch 2)
 
 | Model | Accuracy | Macro-F1 | F1 Negative | F1 Neutral | F1 Positive |
 |---|---:|---:|---:|---:|---:|
-| **Saved `tweet_model` (epoch 2, in app)** | **0.717** | **0.698** | **0.769** | **0.602** | **0.723** |
+| **Saved `tweet_model` (epoch 2, deployed)** | **0.717** | **0.698** | **0.769** | **0.602** | **0.723** |
 | `current`, order seed 42 (3 epochs) | 0.697 | 0.680 | 0.746 | 0.576 | 0.718 |
 | `current`, order seed 43 (3 epochs) | 0.703 | 0.687 | 0.749 | 0.607 | 0.705 |
 | `current`, order seed 44 (3 epochs) | 0.713 | 0.694 | 0.763 | 0.599 | 0.720 |
-| `current`, 3 runs averaged (3 epochs) | 0.697 | 0.680 | 0.744 | 0.580 | 0.715 |
+| `current`, 3 runs averaged (model soup) | 0.697 | 0.680 | 0.744 | 0.580 | 0.715 |
 
-Because the 3-epoch averaged model scored `-0.018` lower on validation macro-F1 (95% CI `-0.034` to `-0.003`), we retained the original epoch-2 **`tweet_model` (XLM-T)** as our final deployed model.
+Because neither `sentiment_start` (`-0.002`), `malaysian-debertav2-base` (`-0.126`), nor 3-seed weight averaging (`-0.018`, 95% CI `-0.034` to `-0.003`) beat the saved epoch-2 `tweet_model`, we retained the epoch-2 **XLM-T** checkpoint.
 
----
+### 3.2 Final Held-Out Test Evaluation
 
-## 6. Final Test Evaluation & Error Analysis
+**Table 12:** Overall held-out test performance vs. majority-class baseline (n = 816, 46 unseen posts)
 
-### 6.1 Held-Out Test Set Results
-The locked test set (816 comments across 46 unseen posts) was evaluated **once** in `notebooks/03_final_test.ipynb` using the chosen `tweet_model`.
+| Model | Test Accuracy | Test Macro-F1 | 95% Cluster-Bootstrap CI |
+|---|---:|---:|---:|
+| Always guess negative (majority dummy) | 38.7% (0.387) | 0.186 | — |
+| **Final `tweet_model` (XLM-T, epoch 2)** | **69.9% (0.699)** | **0.698** | **0.657 to 0.725** |
 
-- **Test Accuracy:** **69.9%** (`0.6985`) — vs. `38.7%` for always guessing negative
-- **Test Macro-F1:** **0.698** (`0.6981`; 95% cluster-bootstrap CI: **`0.657` to `0.725`**) — vs. `0.186` for always guessing negative
-
-**Table 8: Final test classification report (`tweet_model`, n = 816)**
+**Table 13:** Per-class test classification report for `tweet_model` (n = 816)
 
 | Class | Precision | Recall | F1-Score | Support |
 |---|---:|---:|---:|---:|
 | Negative | 0.684 | 0.747 | 0.714 | 316 |
 | Neutral | 0.654 | 0.667 | 0.660 | 258 |
 | Positive | 0.779 | 0.669 | 0.720 | 242 |
-| **Macro Avg** | **0.706** | **0.694** | **0.698** | **816** |
-| **Weighted Avg** | **0.703** | **0.699** | **0.699** | **816** |
+| **Macro Average** | **0.706** | **0.694** | **0.698** | **816** |
+| **Weighted Average** | **0.703** | **0.699** | **0.699** | **816** |
 
-**Table 9: Final test accuracy by language and sarcasm subgroup**
+**Table 14:** Held-out test accuracy by language and sarcasm subgroup (n = 816)
 
-| Subgroup | Comments | Accuracy |
+| Subgroup | Test Comments | Test Accuracy |
 |---|---:|---:|
 | Malay | 515 | 70.5% |
-| Code-mixed | 235 | 70.6% |
+| Code-mixed (Malay–English) | 235 | 70.6% |
 | English | 66 | 62.1% |
 | Non-sarcastic (`notsarc`) | 667 | 69.6% |
 | Sarcastic (`sarc`) | 149 | 71.1% |
 
 ![Final test confusion matrix](../results/figures/final_test_confusion_matrix.png)  
-*Figure 8: Row-normalised confusion matrix of the final chosen `tweet_model` on the 816-comment held-out test set.*
+**Figure 9:** Row-normalised confusion matrix of the final `tweet_model` on the 816-comment locked test set.
 
-Notably, validation macro-F1 (`0.698`) and held-out test macro-F1 (`0.698`) match closely, confirming that our post-grouped splitting prevented optimistic leakage. Moreover, XLM-T performs equally well on **code-mixed (`70.6%`)** and **Malay (`70.5%`)** comments, and maintains `71.1%` accuracy on sarcastic comments. English accuracy (`62.1%`) is lower, though the sample size is small (n = 66).
+### 3.3 Explainable AI Interpretation, Deployment Verification, and Error Analysis
 
-### 6.2 Qualitative Error Analysis
-Inspecting the highest-confidence misclassifications on the validation set (`278 / 828` baseline errors) reveals four recurring error modes:
+![Live Streamlit XAI comparison](../results/figures/app_xai_comparison.png)  
+**Figure 10:** Live Streamlit application XAI outputs comparing (a) a correctly classified gratitude comment (95% positive) and (b) a high-confidence sarcasm failure (88% positive) driven by surface-word shortcuts (*bagus*, *sangat*).
 
-1. **Sarcasm and pragmatic inversion:** Comments such as *"nak jadi menteri bawalah rakyat turun kejalan..????????"* (true: positive, predicted: negative, confidence `89.3%`) or *"Malaysia ni ramai Phd holder yg bagus tp government tak pernah serius... balik malaysia semua hancur"* (true: positive, predicted: negative, confidence `86.2%`) contain strong negative complaint wording alongside sarcastic or mixed praise, causing high-confidence flips.
-2. **Damaged emoji loss (`??`):** Many misclassified comments end with sequences of `??` where laughing, crying, or angry emojis originally disambiguated tone (e.g., *"memang seronok Aci tgk keta lagak nak lalu ??"*). Without emoji polarity, the model must guess from text alone.
-3. **Neutral vs. negative boundary on factual criticism:** Informational comments about sensitive topics—such as *"check balik, malaysia ada import padi luar juga, sebab padi di MY memang tak cukup utk 1 Malaysia??"* (true: neutral, predicted: negative, `84.2%`)—contain negatively associated words (*tak cukup*) despite stating a factual observation.
-4. **Annotator subjectivity:** Several high-confidence "errors" involve genuinely ambiguous political or social commentary where human annotators themselves can reasonably disagree (consistent with the 162 rows in the raw dataset that lacked a majority label).
+![Live Streamlit About tab](../results/figures/app_about_tab.png)  
+**Figure 11:** Live *About the model* screen on Streamlit Community Cloud displaying held-out test metrics (`0.70` Macro-F1, `70%` Accuracy), failure modes, and responsible-use guardrails.
+
+**Table 15:** Representative high-confidence validation misclassifications with English glosses and error diagnosis
+
+| Comment (Cleaned) & English Gloss | Lang / Sarc | True → Pred | Conf. | Error Category |
+|---|---|---|---:|---|
+| *"nak jadi menteri bawalah rakyat turun kejalan..????????"* (Want to be minister, lead citizens to the streets...) | Malay / sarc | Pos → Neg | 89.3% | Sarcasm + lost `??` emoji |
+| *"Musim 2 banjir ni mula lah nanti ada puak2 salahkan segala jabatan dan kontraktor ??..."* (Flood season starts and groups blame agencies...) | Malay / sarc | Pos → Neg | 86.6% | Sarcasm / pragmatic inversion |
+| *"Malaysia ni ramai Phd holder yg bagus tp government tak pernah serius... balik malaysia semua hancur http"* (Many good PhDs but govt never serious... everything ruined) | Code-mix / sarc | Pos → Neg | 86.2% | Mixed praise & sharp complaint |
+| *"hantr balik je suruh buat passport bru masuk balik bru krja aman??????????"* (Just send back to renew passport so work is peaceful) | Code-mix / notsarc | Pos → Neg | 85.2% | Policy-tone ambiguity + `??` |
+| *"memang seronok Aci tgk keta lagak nak lalu ??"* (Really fun watching arrogant cars trying to pass) | Malay / notsarc | Neu → Neg | 84.9% | Damaged `??` emoji + slang |
+| *"check balik, malaysia ada import padi luar juga, sebab padi di MY memang tak cukup utk 1 Malaysia??"* (Check again, MY imports rice because local supply isn't enough) | Malay / notsarc | Neu → Neg | 84.2% | Factual criticism boundary |
+| *"maaf ye kawan2 jika ada syas terlepas pdg. Terima ksih sudi singgah ??????????"* (Sorry friends if I missed anyone. Thanks for dropping by) | Malay / notsarc | Neu → Pos | 83.6% | Polite greeting → positive |
+| *"tak payah potong gaji, potong elaun jee dh cukup"* (No need to cut salary, cutting allowances is enough) | Malay / notsarc | Pos → Neg | 83.6% | Negation (*tak payah*) + policy |
+
+### 3.4 Pipeline Challenges and Lessons Learned
+
+1. **Dataset Emoji Corruption & Train/Serve Parity:** Because Zenodo emojis were already corrupted into `??`, we enforced identical emoji-to-`??` cleaning in `preprocessing.py` and verified byte-for-token parity inside `SentimentModel.__init__`.
+2. **Safe Serialization & Revision Pinning:** Pinned all Hugging Face checkpoints to verified `safetensors` commit SHAs (`b3ec497`, `48de035`, `14a359f`) so modern PyTorch loads them safely and reproducibly.
+3. **Validation Variance vs. Leakage Control:** Post-grouped splitting eliminated thread leakage (`0.698` val = `0.698` test), and pairing it with 1,000-round cluster bootstrapping + 5-fold CV prevented chasing random gains.
+4. **Domain Pretraining Outweighs Class Weighting:** Inverse-frequency class weights hurt (`-0.012`), whereas tweet-domain multilingual pretraining delivered `+0.066` across all three classes.
+5. **Defensive Web Engineering:** Hardened CSV parsing, XSS escaping, CSV formula-injection neutralisation, `pytest`, and GitHub Actions CI make the live deployment safe for untrusted public inputs.
 
 ---
 
-## 7. Deployment & Application Architecture
+## 4. Conclusion
 
-To make the model practical for real-world use, we published the weights on Hugging Face (`ttanhs/malay-english-sentiment`, 1.1 GB) and deployed a Streamlit web application (`https://malay-english-sentiment.streamlit.app`).
+We delivered an end-to-end, reproducible, and publicly deployed Malay–English sentiment analysis system for the Malaysian public security domain. Fine-tuned **XLM-T** (`cardiffnlp/twitter-xlm-roberta-base`, epoch 2) achieved **69.9% test accuracy** and **0.698 macro-F1** (95% CI `0.657`–`0.725`) on 816 comments from 46 unseen posts, performing equally well on code-mixed (`70.6%`) and Malay (`70.5%`) comments.
 
-### 7.1 Modular Architecture (`app/`)
-| Module | Responsibility |
+- **Limitations:** Lost emoji polarity (`??` corruption), Malaysian public-security Latin-script domain scope, confident lexical shortcuts on sarcasm (Figure 10b), and uncalibrated raw softmax confidence.
+- **Future Work:** Emoji-intact Malaysian corpus curation, joint sarcasm–sentiment multi-task learning, post-hoc temperature scaling, and LoRA fine-tuning of newer Southeast Asian models (plus dedicated learning-rate tuning for Malaysian DeBERTa-v2).
+
+---
+
+## 5. References
+
+1. **[1]** M. S. Md Suhaimin and M. H. Ahmad Hijazi, "Annotated Dataset for Bilingual Code-Mixed English-Malay Sentiment Analysis and Sarcasm Detection in Public Security Domain," Zenodo, 2024, doi: 10.5281/zenodo.11642494.
+2. **[2]** F. Barbieri, L. Espinosa Anke, and J. Camacho-Collados, "XLM-T: Multilingual language models in Twitter for sentiment analysis and beyond," in *Proc. 13th Lang. Resour. Eval. Conf. (LREC)*, Marseille, France, Jun. 2022, pp. 258–266.
+3. **[3]** A. Conneau et al., "Unsupervised cross-lingual representation learning at scale," in *Proc. 58th Annu. Meeting Assoc. Comput. Linguist. (ACL)*, Jul. 2020, pp. 8440–8451, doi: 10.18653/v1/2020.acl-main.747.
+4. **[4]** V. Sanh, L. Debut, J. Chaumond, and T. Wolf, "DistilBERT, a distilled version of BERT: Smaller, faster, cheaper and lighter," *arXiv preprint arXiv:1910.01108*, 2019.
+5. **[5]** P. He, X. Liu, J. Gao, and W. Chen, "DeBERTa: Decoding-enhanced BERT with disentangled attention," in *Proc. Int. Conf. Learn. Represent. (ICLR)*, 2021.
+6. **[6]** Mesolitica, "Malaysian DeBERTa-v2 Base (`mesolitica/malaysian-debertav2-base`)," Hugging Face Model Hub, 2024. Available: https://huggingface.co/mesolitica/malaysian-debertav2-base
+7. **[7]** I. Loshchilov and F. Hutter, "Decoupled weight decay regularization," in *Proc. Int. Conf. Learn. Represent. (ICLR)*, 2019.
+8. **[8]** M. Wortsman et al., "Model soups: Averaging weights of multiple fine-tuned models improves accuracy without increasing inference time," in *Proc. 39th Int. Conf. Mach. Learn. (ICML)*, PMLR, vol. 162, Jul. 2022, pp. 23965–23998.
+9. **[9]** A. Paszke et al., "PyTorch: An imperative style, high-performance deep learning library," in *Adv. Neural Inf. Process. Syst. (NeurIPS)*, vol. 32, 2019, pp. 8024–8035.
+10. **[10]** T. Wolf et al., "Transformers: State-of-the-art natural language processing," in *Proc. Conf. Empirical Methods Nat. Lang. Process. (EMNLP): System Demonstrations*, Oct. 2020, pp. 38–45, doi: 10.18653/v1/2020.emnlp-demos.6.
+11. **[11]** F. Pedregosa et al., "Scikit-learn: Machine learning in Python," *J. Mach. Learn. Res.*, vol. 12, pp. 2825–2830, Oct. 2011.
+12. **[12]** B. Efron and R. J. Tibshirani, *An Introduction to the Bootstrap*. New York, NY, USA: Chapman & Hall/CRC, 1993.
+
+---
+
+## 6. Appendix
+
+### Appendix A: AI Prompts Used
+
+| AI Tool | Prompt Summary | AI Output | Authors' Verification & Contribution |
+|---|---|---|---|
+| Coding Assistant | Design a reproducible Colab notebook pipeline for 3-class Malay–English sentiment analysis with post-grouped `StratifiedGroupKFold`, controlled single-variable experiments, and locked test evaluation. | Structured Notebooks 02, 03, and 04 with MD5 verification, shared `preprocessing.py`, post-clustered bootstrap CIs, and 5-fold CV + weight averaging. | Executed all 3 notebooks on Colab Tesla T4 GPU, verified zero-leakage assertions, inspected high-confidence validation errors, and selected epoch-2 XLM-T based on bootstrap CIs. |
+| Coding Assistant | Build a hardened Streamlit sentiment app with single-comment leave-one-out word highlighting, batch CSV upload, XSS/formula-injection protection, and Hugging Face loading. | Generated modular `app/` codebase and initial `pytest` suite. | Published weights to Hugging Face (`ttanhs/malay-english-sentiment`), deployed live app to Streamlit Cloud, and verified Malay, English, code-mixed, and sarcastic comments. |
+| Antigravity AI Assistant | Audit the repo for missing deliverables, add unit tests for `preprocessing.py` and `predictor.py`, configure GitHub Actions CI, and build the complete UTM-template SAIA 2153 report. | Added `test_preprocessing.py`, `test_predictor.py`, `.github/workflows/tests.yml`, `pipeline_architecture.png`, live Streamlit XAI figures, and UTM `.docx`/`.md` report. | Verified all tests passing in GitHub Actions CI, checked every metric against executed notebooks, updated group details, and reviewed all sections and IEEE references. |
+
+### Appendix B: Declaration of AI Usage
+
+We, Group G04 — Tan Hong Sheng (`A25AI5005`) and teammates *(fill in remaining names and matric numbers)* — hereby declare our use of artificial intelligence tools during the completion of the SAIA 2153 Deep Learning Group Project (Section 03) in accordance with the UTM Faculty of Artificial Intelligence AI Usage and Academic Integrity Policy:
+- **AI Tools Used:** Antigravity AI Assistant and AI coding assistants were used strictly as technical and editorial support tools for code structuring, test authoring, CI setup, diagram rendering, formatting, and language editing.
+- **Scope of AI Assistance:** Assisted in structuring reproducible PyTorch/Transformers notebooks, drafting defensive validation and unit tests for the Streamlit app, generating the pipeline architecture diagram, capturing live deployment screenshots, and formatting the report in the UTM template with IEEE references.
+- **Authors' Own Work and Verification:** All group members take full responsibility for the final submission. We independently executed all training, cross-validation, and test-evaluation notebooks on Google Colab GPU, verified data integrity and zero-leakage splits, published the model to Hugging Face, deployed and tested the live Streamlit app, verified passing CI tests, and reviewed and finalized all analytical discussions.
+- **Summary of Prompt Log:** Appendix A provides a structured record of representative prompts, AI outputs, and author verification steps.
+
+### Appendix C: Member Contribution Statement
+
+| Member Name | Matric Number | Contribution |
+|---|---|---|
+| Tan Hong Sheng | A25AI5005 | Led repository architecture, Zenodo dataset acquisition & MD5 verification, Colab GPU execution of Notebooks 02–04, Hugging Face model publishing, Streamlit Cloud deployment, unit tests, and GitHub Actions CI. |
+| *(Group Member 2 Name)* | *(Matric No. 2)* | *(Fill in specific contributions)* |
+| *(Group Member 3 Name)* | *(Matric No. 3)* | *(Fill in specific contributions)* |
+| *(Group Member 4 Name)* | *(Matric No. 4)* | *(Fill in specific contributions)* |
+
+### Appendix D: Dataset Attribution, Pinned Model Checkpoints, and Environment
+
+| Component | Exact Identifier / Version / Checksum |
 |---|---|
-| `app.py` | Three-tab UI (*One comment*, *Many comments*, *About the model*), Altair probability chart, cached model loading, low-confidence (`< 60%`) and truncation (`> 128` tokens) warnings |
-| `predictor.py` | Loads `SentimentModel`, enforces exact `preprocessing.py` parity between training and serving, verifies label ordering (`negative`, `neutral`, `positive`), runs batched CPU/GPU inference, and computes leave-one-out word-influence explainability (capped at 80 words) |
-| `preprocessing.py` | Shared text-cleaning function (`clean_text`) identical to Notebook 02 |
-| `inputs.py` | Validates single comments (empty, `> 2,000` chars, non-Latin script, emoji/link-only) and CSV uploads (`≤ 1,000` rows, `≤ 50` columns checked row-by-row before DataFrame construction, UTF-8 / Windows-1252 fallback, auto-detects comment column) |
-| `display.py` | Escapes public comment HTML (XSS protection), shades words supporting/opposing the predicted class, and prefixes leading `=`, `+`, `-`, `@` with `'` in exported CSVs to neutralise Excel formula injection |
-| `download.py` | Downloads required model artifacts from Hugging Face Hub on hosted startup |
-
-### 7.2 Quality Assurance & CI
-The `app/tests/` suite covers input validation (`test_inputs.py`), text cleaning (`test_preprocessing.py`), HTML/CSV security (`test_display.py`), Hugging Face download error handling (`test_download.py`), model validation/prediction/explainability (`test_predictor.py`), and end-to-end integration tests with the real model (`test_app.py`). A GitHub Actions workflow (`.github/workflows/tests.yml`) runs `pytest` automatically on pushes and pull requests to `main`.
-
----
-
-## 8. Limitations, Ethical Considerations & Future Work
-
-### 8.1 Limitations
-- **Emoji corruption in training data:** Because emojis were damaged into `??` in the published Zenodo file, the model cannot interpret emoji sentiment.
-- **Domain and script scope:** Trained specifically on Malaysian public-security comments in Latin-script Malay and English; performance may degrade on product reviews, formal news, or non-Latin scripts (Chinese, Tamil, Jawi).
-- **Sarcasm and uncalibrated confidence:** Although XLM-T reaches `71.1%` accuracy on sarcastic test comments, subtle irony can still trigger high-confidence errors. Softmax confidence is not a guarantee of correctness.
-
-### 8.2 Responsible Use
-- Intended for **aggregate trend monitoring** (e.g., tracking sentiment shifts during a flood response), **never** for profiling, reporting, or penalising individuals.
-- Any consequential decision should involve human review of the underlying comments—especially those flagged as unsure (`< 60%` confidence).
-- Users are advised not to paste personal or sensitive information into the hosted web app; the app does not persist submitted comments.
-
-### 8.3 Future Work
-1. **Emoji-preserved data collection:** Re-collect or augment Malaysian social media data with intact Unicode emojis so emoji polarity can be learned directly.
-2. **Joint sarcasm–sentiment multi-task learning:** Leverage the dataset's `sarcasm` annotations as an auxiliary training head to explicitly model pragmatic inversion.
-3. **Probability calibration:** Apply temperature scaling on the validation set so reported confidence scores better reflect empirical accuracy.
-4. **Parameter-efficient fine-tuning of newer multilingual/SEA models:** Evaluate LoRA fine-tuning of larger Southeast Asian language models if latency/memory budgets allow.
-
----
-
-## 9. Conclusion
-
-We designed and delivered a complete, reproducible Malay–English sentiment analysis pipeline for the Malaysian public security domain. By enforcing leak-free post-grouped splits, running controlled single-variable experiments with cluster-bootstrapped confidence intervals, validating against a second round of 5-fold cross-validation and weight averaging, and evaluating once on a locked test set, we established that **`cardiffnlp/twitter-xlm-roberta-base` (XLM-T)** achieves **69.9% accuracy** and **0.698 macro-F1** (95% CI `0.657`–`0.725`) with balanced performance across Malay (`70.5%`) and code-mixed (`70.6%`) comments. The final model is publicly hosted and served through a hardened, explainable Streamlit application backed by automated tests.
-
----
-
-## 10. References
-
-1. Md Suhaimin, M. S., & Ahmad Hijazi, M. H. (2024). *Annotated Dataset for Bilingual Code-Mixed English–Malay Sentiment Analysis and Sarcasm Detection in Public Security Domain* [Dataset]. Zenodo. https://doi.org/10.5281/zenodo.11642494 (CC BY 4.0).
-2. Barbieri, F., Espinosa Anke, L., & Camacho-Collados, J. (2022). XLM-T: Multilingual Language Models in Twitter for Sentiment Analysis and Beyond. *Proceedings of the Thirteenth Language Resources and Evaluation Conference (LREC 2022)*, 258–266.
-3. Sanh, V., Debut, L., Chaumond, J., & Wolf, T. (2019). DistilBERT, a distilled version of BERT: smaller, faster, cheaper and lighter. *arXiv preprint arXiv:1910.01108*.
-4. Mesolitica. (2024). *Malaysian DeBERTa-v2 Base* (`mesolitica/malaysian-debertav2-base`). Hugging Face Model Hub.
-5. Wortsman, M., Ilharco, G., Gadre, S. Y., et al. (2022). Model soups: averaging weights of multiple fine-tuned models improves accuracy without increasing inference time. *Proceedings of ICML 2022*.
+| Dataset & Authors | *Annotated Dataset for Bilingual Code-Mixed English-Malay Sentiment Analysis and Sarcasm Detection in Public Security Domain* — M. S. Md Suhaimin & M. H. Ahmad Hijazi (2024) |
+| DOI & Licence | https://doi.org/10.5281/zenodo.11642494 (CC BY 4.0) |
+| File & MD5 | `annotated_bicodemix_publicsa_v2.csv` (`0a388753e8f8a08928f29d45ed46a129`) |
+| Published Model | https://huggingface.co/ttanhs/malay-english-sentiment (1.1 GB `safetensors`) |
+| Pinned XLM-T | `cardiffnlp/twitter-xlm-roberta-base` @ `b3ec497195d3c2331b45d4184cc5555a79bd673d` |
+| Pinned XLM-T Sentiment | `cardiffnlp/twitter-xlm-roberta-base-sentiment` @ `48de035c693d1ae475bcf32c71d5b0f2588c160a` |
+| Pinned Malaysian DeBERTa | `mesolitica/malaysian-debertav2-base` @ `14a359fdf0068cbb2a052bf084449bcb9e90872b` |
+| Training Environment | Google Colab Tesla T4 GPU \| Python 3.13.18 \| torch 2.14.1+cu130 \| transformers 5.24.1 \| scikit-learn 1.6.1 \| pandas 2.2.3 \| numpy 2.4.6 |
+| App / CI Environment | Streamlit 1.69.0 \| torch 2.16.0 (CPU) \| transformers 5.27.1 \| pandas 3.1.2 \| altair 6.0.0 \| pytest 9.2.0 \| GitHub Actions `ubuntu-latest` (Python 3.13) |
