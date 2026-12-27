@@ -10,7 +10,7 @@
 | **Programme** | Bachelor of Artificial Intelligence |
 | **Group** | Group G04 |
 | **Class Section** | Section 03 |
-| **Lecturer's Name** | *(Fill in SAIA 2153 Lecturer's Name)* |
+| **Lecturer's Name** | Dr Abdulraqeb Shaif Ahmed Al-Hammadi |
 | **Submission Date** | December 2026 |
 | **GitHub Repository** | https://github.com/tanhongsheng050204-code/deep-learning |
 | **Live Web Application** | https://malay-english-sentiment.streamlit.app |
