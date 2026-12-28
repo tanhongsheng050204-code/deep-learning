@@ -39,10 +39,20 @@ def resolve_model_tags(spec=None):
     return tags or DEFAULT_MODELS
 
 
+EXTERNAL_DATA_MODELS = {"bge_m3_5s"}
+
+
 def patterns_for_models(model_tags=DEFAULT_MODELS):
     patterns = ["ensemble_results.json", "preprocessing.py"]
     for tag in model_tags:
-        patterns.extend([f"{tag}/model_int8.onnx", f"{tag}/tokenizer.json"])
+        if tag in EXTERNAL_DATA_MODELS:
+            patterns.extend([
+                f"{tag}/model_int8_ext.onnx",
+                f"{tag}/model_int8_ext.onnx.data",
+                f"{tag}/tokenizer.json",
+            ])
+        else:
+            patterns.extend([f"{tag}/model_int8.onnx", f"{tag}/tokenizer.json"])
     return patterns
 
 
@@ -93,7 +103,10 @@ class OnnxEnsembleModel:
 
         all_models = self.manifest["models"]
         if model_tags is None:
-            selected_tags = [t for t in all_models if (folder / t / "model_int8.onnx").is_file()] or list(all_models)
+            selected_tags = [
+                t for t in all_models
+                if (folder / t / "model_int8_ext.onnx").is_file() or (folder / t / "model_int8.onnx").is_file()
+            ] or list(all_models)
         else:
             selected_tags = [t for t in model_tags if t in all_models]
         if not selected_tags:
@@ -171,7 +184,8 @@ class OnnxEnsembleModel:
         for tag in selected_tags:
             meta = all_models[tag]
             mdir = folder / tag
-            onnx_file = mdir / "model_int8.onnx"
+            ext_onnx = mdir / "model_int8_ext.onnx"
+            onnx_file = ext_onnx if ext_onnx.is_file() else (mdir / "model_int8.onnx")
             tok_file = mdir / "tokenizer.json"
             if not onnx_file.is_file() or not tok_file.is_file():
                 raise OnnxModelError(f"Missing ONNX INT8 files for {tag} in {mdir}")
@@ -204,7 +218,7 @@ class OnnxEnsembleModel:
             return text
         return f"Post: {ctx} </s> Comment: {text}"
 
-    def _run_member(self, member, texts, batch_size=16):
+    def _run_member(self, member, texts, batch_size=8):
         probs = []
         sess, tok, temp = member["session"], member["tokenizer"], member["temperature"]
         for start in range(0, len(texts), batch_size):
@@ -215,7 +229,7 @@ class OnnxEnsembleModel:
             probs.append(_softmax(logits, temperature=temp))
         return np.vstack(probs)
 
-    def predict_with_sarcasm(self, texts, batch_size=16, on_progress=None):
+    def predict_with_sarcasm(self, texts, batch_size=8, on_progress=None):
         """Return (sentiment_probs_3, sarcasm_probs) averaged across both 560M+ INT8 models."""
         n = len(texts)
         total = max(1, n * len(self.members))
@@ -240,7 +254,7 @@ class OnnxEnsembleModel:
         sarc = p5[:, 3] + p5[:, 4]
         return p3.tolist(), sarc.tolist()
 
-    def predict(self, texts, batch_size=16, on_progress=None):
+    def predict(self, texts, batch_size=8, on_progress=None):
         p3, _ = self.predict_with_sarcasm(texts, batch_size=batch_size, on_progress=on_progress)
         return p3
 
@@ -263,7 +277,7 @@ class OnnxEnsembleModel:
             self.format_with_context(" ".join(words[:i] + words[i + 1:]), context=context)
             for i in range(len(explained))
         ]
-        p5_all = self._run_member(self.members[0], [base_input, *without], batch_size=16)
+        p5_all = self._run_member(self.members[0], [base_input, *without], batch_size=4)
         p3_all = marginalize_5to3(p5_all)
         base_score = float(p3_all[0, winner])
         return [(word, base_score - float(p3_all[i + 1, winner])) for i, word in enumerate(explained)]
