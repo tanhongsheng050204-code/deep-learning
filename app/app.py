@@ -8,12 +8,12 @@ import streamlit as st
 
 from display import COLORS, highlighted_words, to_csv
 from inputs import MAX_CHARACTERS, MAX_ROWS, InputError, check_comment, guess_comment_column, read_csv
-from onnx_predictor import LABELS, OnnxEnsembleModel, OnnxModelError, download_onnx_ensemble
+from onnx_predictor import LABELS, OnnxEnsembleModel, OnnxModelError, download_onnx_ensemble, resolve_model_tags
 
 MODEL_DIR = Path(os.environ.get("MODEL_DIR", Path(__file__).resolve().parent.parent / "model"))
 ENSEMBLE_DIR = Path(os.environ.get("ENSEMBLE_DIR", Path(__file__).resolve().parent.parent / "model_ensemble"))
 DEFAULT_ENSEMBLE_REPO = "ttanhs/malay-english-sentiment-ensemble"
-CACHE_VERSION = "r4-onnx-v1"  # bump to invalidate @st.cache_resource on Streamlit Cloud hot-reload
+CACHE_VERSION = "r4-onnx-v2"  # bump to invalidate @st.cache_resource on Streamlit Cloud hot-reload
 UNSURE_BELOW = 0.6  # below this, tell the user the model is not confident
 EXAMPLES = {
     "Thanks": "Terima kasih abang bomba, cepat sampai tolong kami",
@@ -36,14 +36,14 @@ button[kind^="primary"]:hover { background: #ffb20f; border-color: #ffb20f; colo
 """
 
 
-@st.cache_resource(show_spinner="Loading 1.13B ONNX INT8 Ensemble (XLM-R-Large + BGE-M3). This happens once.")
-def load_onnx_ensemble(folder, modified, version=CACHE_VERSION):
-    return OnnxEnsembleModel(folder)
+@st.cache_resource(show_spinner="Loading 5-State ONNX INT8 model. This happens once.")
+def load_onnx_ensemble(folder, modified, model_tags, version=CACHE_VERSION):
+    return OnnxEnsembleModel(folder, model_tags=model_tags)
 
 
-@st.cache_resource(show_spinner="Downloading 1.13B ONNX INT8 Ensemble (1.13 GB). This can take a couple of minutes.")
-def fetch_onnx_ensemble(repo, folder, version=CACHE_VERSION):
-    download_onnx_ensemble(repo, folder, setting("HF_TOKEN"))
+@st.cache_resource(show_spinner="Downloading 5-State ONNX INT8 model (569 MB). This takes ~20–40 seconds.")
+def fetch_onnx_ensemble(repo, folder, model_tags, version=CACHE_VERSION):
+    download_onnx_ensemble(repo, folder, setting("HF_TOKEN"), model_tags=model_tags)
 
 
 @st.cache_resource(show_spinner="Loading the model. This happens once.")
@@ -76,9 +76,15 @@ def get_model():
     )
     if ensemble_repo:
         try:
-            fetch_onnx_ensemble(ensemble_repo, str(ENSEMBLE_DIR), CACHE_VERSION)
+            model_tags = resolve_model_tags(setting("ONNX_MODELS"))
+            fetch_onnx_ensemble(ensemble_repo, str(ENSEMBLE_DIR), model_tags, CACHE_VERSION)
             mfile = ENSEMBLE_DIR / "ensemble_results.json"
-            return load_onnx_ensemble(str(ENSEMBLE_DIR), mfile.stat().st_mtime if mfile.exists() else 0, CACHE_VERSION)
+            return load_onnx_ensemble(
+                str(ENSEMBLE_DIR),
+                mfile.stat().st_mtime if mfile.exists() else 0,
+                model_tags,
+                CACHE_VERSION,
+            )
         except OnnxModelError as error:
             st.warning(f"Falling back to single XLM-T model ({error})")
 
@@ -338,6 +344,8 @@ def about(model):
                 {"Tier": "Round 1 Deployed (XLM-T)", "Val Acc": "71.7%", "Val Macro-F1": "0.698", "Size": "1.10 GB"},
                 {"Tier": "Round 3 A100 Ensemble (XLM-T + XLM-R-Large)", "Val Acc": "76.0%", "Val Macro-F1": "0.740", "Size": "3.35 GB"},
                 {"Tier": "Round 4 Distilled XLM-T Student (Multi-view)", "Val Acc": "74.5%", "Val Macro-F1": "0.730", "Size": "1.10 GB"},
+                {"Tier": "Live App: 568M 5-State BGE-M3 (ONNX INT8)", "Val Acc": "75.5%", "Val Macro-F1": "0.736", "Size": "0.57 GB"},
+                {"Tier": "2-Model 5-State ONNX INT8 Ensemble (4+ GB RAM)", "Val Acc": "77.1%", "Val Macro-F1": "0.754", "Size": "1.13 GB"},
                 {"Tier": "Round 4 4-Family Teacher Ensemble (Comment-only)", "Val Acc": "77.2%", "Val Macro-F1": "0.749", "Size": "~23.4B"},
                 {"Tier": "Round 4 4-Family Teacher Ensemble (Context-aware)", "Val Acc": "78.5%", "Val Macro-F1": "0.768", "Size": "~23.4B"},
                 {"Tier": "Round 4 Clean-Subset Bayes Ceiling (excl. 6.6% label noise)", "Val Acc": "84.2%", "Val Macro-F1": "—", "Size": "~23.4B"},
@@ -370,7 +378,8 @@ st.title("How do people feel about it?")
 st.write("Sort public comments in Malay, English or a mix of both into negative, neutral and positive.")
 sentiment_model = get_model()
 if getattr(sentiment_model, "supports_context", False):
-    st.caption("⚡ **Active backend:** 1.13B 5-State ONNX INT8 Ensemble (`XLM-R-Large` + `BGE-M3`) · Optional Post Context & Sarcasm Detection ON")
+    banner = getattr(sentiment_model, "backend_banner", "5-State ONNX INT8 Model")
+    st.caption(f"⚡ **Active backend:** {banner} · Optional Post Context & Sarcasm Detection ON")
 one, many, info = st.tabs(["One comment", "Many comments", "About the model"])
 with one:
     single_comment(sentiment_model)

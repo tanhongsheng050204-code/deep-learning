@@ -1,9 +1,12 @@
-"""Zero-PyTorch ONNX INT8 5-state ensemble predictor (XLM-R-Large 560M + BGE-M3 568M).
+"""Zero-PyTorch ONNX INT8 5-state predictor (BGE-M3 568M default, optional 1.13B XLM-R-Large + BGE-M3).
 
 Runs entirely on onnxruntime + tokenizers + numpy without importing torch/transformers,
-saving ~600 MB RAM and running ~10x faster on CPU so a 1.13B-parameter 2-model ensemble
-fits comfortably inside Streamlit Community Cloud.
+saving ~600 MB RAM and running ~10x faster on CPU. Defaults to the single 568M BGE-M3
+5-state ONNX INT8 model (569 MB disk, ~1.0 GB RAM) to stay safely inside Streamlit
+Community Cloud's free-tier memory limit, while supporting the full 2-model 1.13B ensemble
+via ONNX_MODELS=all on hosts with >=4 GB RAM.
 """
+import gc
 import json
 import re
 from pathlib import Path
@@ -17,22 +20,34 @@ from preprocessing import clean_text
 
 LABELS = ["negative", "neutral", "positive"]
 MAX_EXPLAINED_WORDS = 45
-ONNX_PATTERNS = [
-    "ensemble_results.json",
-    "preprocessing.py",
-    "xlmr_large_5s/model_int8.onnx",
-    "xlmr_large_5s/tokenizer.json",
-    "bge_m3_5s/model_int8.onnx",
-    "bge_m3_5s/tokenizer.json",
-]
+DEFAULT_MODELS = ("bge_m3_5s",)
+ALL_MODELS = ("xlmr_large_5s", "bge_m3_5s")
 BOILERPLATE_TAGS = re.compile(
     r"#(?:fyp\S*|foryou\S*|fyou\S*|viral\S*|trending\S*|capcut\S*|tiktok\S*|masukberanda\S*|xyzbca\S*)",
     re.IGNORECASE,
 )
 
 
+def resolve_model_tags(spec=None):
+    """Parse an ONNX_MODELS setting ('bge_m3_5s', 'all', or comma-separated tags)."""
+    if not spec:
+        return DEFAULT_MODELS
+    raw = str(spec).strip().lower()
+    if raw in {"all", "ensemble", "both"}:
+        return ALL_MODELS
+    tags = tuple(t.strip() for t in raw.split(",") if t.strip())
+    return tags or DEFAULT_MODELS
+
+
+def patterns_for_models(model_tags=DEFAULT_MODELS):
+    patterns = ["ensemble_results.json", "preprocessing.py"]
+    for tag in model_tags:
+        patterns.extend([f"{tag}/model_int8.onnx", f"{tag}/tokenizer.json"])
+    return patterns
+
+
 class OnnxModelError(RuntimeError):
-    """Raised when the ONNX INT8 ensemble cannot be downloaded or loaded."""
+    """Raised when the ONNX INT8 model cannot be downloaded or loaded."""
 
 
 def marginalize_5to3(p5: np.ndarray) -> np.ndarray:
@@ -47,19 +62,24 @@ def _softmax(logits: np.ndarray, temperature: float = 1.0) -> np.ndarray:
     return e / e.sum(axis=-1, keepdims=True)
 
 
-def download_onnx_ensemble(repo: str, folder: str, token=None):
+def download_onnx_ensemble(repo: str, folder: str, token=None, model_tags=DEFAULT_MODELS):
     try:
-        snapshot_download(repo, local_dir=folder, allow_patterns=ONNX_PATTERNS, token=token or None)
+        snapshot_download(
+            repo,
+            local_dir=folder,
+            allow_patterns=patterns_for_models(model_tags),
+            token=token or None,
+        )
     except (OSError, ValueError, RuntimeError) as error:
         raise OnnxModelError(
-            f"Could not download the ONNX INT8 ensemble from Hugging Face ({repo}). [{type(error).__name__}]"
+            f"Could not download the ONNX INT8 model from Hugging Face ({repo}). [{type(error).__name__}]"
         ) from error
 
 
 class OnnxEnsembleModel:
-    """Drop-in compatible interface with SentimentModel for the 1.13B 5-state ONNX INT8 ensemble."""
+    """Drop-in compatible interface with SentimentModel for 5-state ONNX INT8 models."""
 
-    def __init__(self, folder):
+    def __init__(self, folder, model_tags=None):
         folder = Path(folder)
         manifest_path = folder / "ensemble_results.json"
         if not manifest_path.is_file():
@@ -71,44 +91,85 @@ class OnnxEnsembleModel:
         self.sarcasm_threshold = 0.30  # calibrated threshold for 5-state P(Neg+Sarc) + P(Pos+Sarc)
         self.has_sarcasm_head = True
 
-        va = self.manifest["ensemble_2model_val"]
-        te = self.manifest["ensemble_2model_test"]
-        temps = [float(m.get("temperature", 1.0)) for m in self.manifest["models"].values()]
+        all_models = self.manifest["models"]
+        if model_tags is None:
+            selected_tags = [t for t in all_models if (folder / t / "model_int8.onnx").is_file()] or list(all_models)
+        else:
+            selected_tags = [t for t in model_tags if t in all_models]
+        if not selected_tags:
+            raise OnnxModelError(f"No matching ONNX models found in manifest for {model_tags}")
+        self.active_tags = tuple(selected_tags)
+
+        temps = [float(all_models[t].get("temperature", 1.0)) for t in selected_tags]
         self.temperature = round(float(np.mean(temps)), 4)
 
-        # Compatibility fields expected by app.py's About tab
-        self.results = {
-            "config": {
-                "name": "5-state 1.13B ONNX INT8 Ensemble (XLM-R-Large + BGE-M3)",
-                "model": "FacebookAI/xlm-roberta-large + BAAI/bge-m3 (ONNX INT8)",
-                "max_length": self.max_length,
-                "supports_context": True,
-            },
-            "best_epoch": 1,
-            "history": [{
-                "epoch": 1,
-                "val_accuracy": va["post_accuracy"],
-                "val_macro_f1": va["post_macro_f1"],
-            }],
-            "val_comment_accuracy": va["comment_accuracy"],
-            "val_comment_macro_f1": va["comment_macro_f1"],
-            "val_post_accuracy": va["post_accuracy"],
-            "val_post_macro_f1": va["post_macro_f1"],
-            "temperature": self.temperature,
-            "sarcasm_threshold": self.sarcasm_threshold,
-        }
-        self.test_results = {
-            "accuracy": te["post_context_accuracy"],
-            "macro_f1": te["post_context_macro_f1"],
-            "comment_accuracy": te["accuracy"],
-            "comment_macro_f1": te["macro_f1"],
-            "post_context_accuracy": te["post_context_accuracy"],
-            "post_context_macro_f1": te["post_context_macro_f1"],
-            "sarcasm_f1": te["post_context_sarcasm_f1"],
-        }
+        if len(selected_tags) == 1:
+            tag = selected_tags[0]
+            m = all_models[tag]
+            val_c = m.get("val_comment", [0.0, 0.0, 0.0])
+            val_p = m.get("val_post", val_c)
+            test_c = m.get("test_comment", [0.0, 0.0, 0.0])
+            test_p = m.get("test_post", test_c)
+            label_name = "5-state 568M BGE-M3 (ONNX INT8)" if "bge" in tag else f"5-state {tag} (ONNX INT8)"
+            backbone = f"{m.get('backbone', tag)} (ONNX INT8)"
+            self.backend_banner = (
+                f"568M 5-State ONNX INT8 (`BGE-M3`)"
+                if "bge" in tag
+                else f"560M 5-State ONNX INT8 (`{tag}`)"
+            )
+            self.results = {
+                "config": {"name": label_name, "model": backbone, "max_length": self.max_length, "supports_context": True},
+                "best_epoch": int(m.get("best_epoch", 1)),
+                "history": [{"epoch": int(m.get("best_epoch", 1)), "val_accuracy": val_p[0], "val_macro_f1": val_p[1]}],
+                "val_comment_accuracy": val_c[0],
+                "val_comment_macro_f1": val_c[1],
+                "val_post_accuracy": val_p[0],
+                "val_post_macro_f1": val_p[1],
+                "temperature": self.temperature,
+                "sarcasm_threshold": self.sarcasm_threshold,
+            }
+            self.test_results = {
+                "accuracy": test_p[0],
+                "macro_f1": test_p[1],
+                "comment_accuracy": test_c[0],
+                "comment_macro_f1": test_c[1],
+                "post_context_accuracy": test_p[0],
+                "post_context_macro_f1": test_p[1],
+                "sarcasm_f1": test_p[2] if len(test_p) > 2 else None,
+            }
+        else:
+            va = self.manifest["ensemble_2model_val"]
+            te = self.manifest["ensemble_2model_test"]
+            self.backend_banner = "1.13B 5-State ONNX INT8 Ensemble (`XLM-R-Large` + `BGE-M3`)"
+            self.results = {
+                "config": {
+                    "name": "5-state 1.13B ONNX INT8 Ensemble (XLM-R-Large + BGE-M3)",
+                    "model": "FacebookAI/xlm-roberta-large + BAAI/bge-m3 (ONNX INT8)",
+                    "max_length": self.max_length,
+                    "supports_context": True,
+                },
+                "best_epoch": 1,
+                "history": [{"epoch": 1, "val_accuracy": va["post_accuracy"], "val_macro_f1": va["post_macro_f1"]}],
+                "val_comment_accuracy": va["comment_accuracy"],
+                "val_comment_macro_f1": va["comment_macro_f1"],
+                "val_post_accuracy": va["post_accuracy"],
+                "val_post_macro_f1": va["post_macro_f1"],
+                "temperature": self.temperature,
+                "sarcasm_threshold": self.sarcasm_threshold,
+            }
+            self.test_results = {
+                "accuracy": te["post_context_accuracy"],
+                "macro_f1": te["post_context_macro_f1"],
+                "comment_accuracy": te["accuracy"],
+                "comment_macro_f1": te["macro_f1"],
+                "post_context_accuracy": te["post_context_accuracy"],
+                "post_context_macro_f1": te["post_context_macro_f1"],
+                "sarcasm_f1": te["post_context_sarcasm_f1"],
+            }
 
         self.members = []
-        for tag, meta in self.manifest["models"].items():
+        for tag in selected_tags:
+            meta = all_models[tag]
             mdir = folder / tag
             onnx_file = mdir / "model_int8.onnx"
             tok_file = mdir / "tokenizer.json"
@@ -118,7 +179,8 @@ class OnnxEnsembleModel:
             opts.intra_op_num_threads = 2
             opts.inter_op_num_threads = 1
             opts.enable_mem_pattern = False
-            opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
+            opts.enable_cpu_mem_arena = False
+            opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
             sess = ort.InferenceSession(str(onnx_file), sess_options=opts, providers=["CPUExecutionProvider"])
             tok = Tokenizer.from_file(str(tok_file))
             tok.enable_truncation(max_length=self.max_length)
@@ -129,6 +191,7 @@ class OnnxEnsembleModel:
                 "session": sess,
                 "tokenizer": tok,
             })
+        gc.collect()
 
     def format_with_context(self, text, context=None):
         if not self.supports_context or not context or not str(context).strip():
