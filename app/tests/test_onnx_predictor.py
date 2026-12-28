@@ -66,8 +66,24 @@ def make_onnx_dir(tmp_path):
         "max_length": 192,
         "supports_context": True,
         "models": {
-            "xlmr_large_5s": {"backbone": "xlmr", "temperature": 1.2},
-            "bge_m3_5s": {"backbone": "bge", "temperature": 1.1},
+            "xlmr_large_5s": {
+                "backbone": "FacebookAI/xlm-roberta-large",
+                "best_epoch": 3,
+                "temperature": 1.2,
+                "val_comment": [0.7126, 0.6971, 0.3754],
+                "val_post": [0.744, 0.7278, 0.453],
+                "test_comment": [0.6863, 0.6863, 0.4375],
+                "test_post": [0.6998, 0.7002, 0.4305],
+            },
+            "bge_m3_5s": {
+                "backbone": "BAAI/bge-m3",
+                "best_epoch": 3,
+                "temperature": 1.1,
+                "val_comment": [0.7415, 0.7206, 0.4775],
+                "val_post": [0.7548, 0.7362, 0.5027],
+                "test_comment": [0.6679, 0.6668, 0.39],
+                "test_post": [0.69, 0.6899, 0.4609],
+            },
         },
         "ensemble_2model_val": {
             "comment_accuracy": 0.744, "comment_macro_f1": 0.7226,
@@ -151,3 +167,12 @@ def test_onnx_ensemble_predict_context_sarcasm_and_explain(tmp_path, monkeypatch
     influence = dict(model.explain("sangat bagus", probs[2], context="Banjir"))
     assert set(influence) == {"sangat", "bagus"}
     assert influence["bagus"] > influence["sangat"]
+
+    # Also verify single-member Streamlit Cloud low-RAM mode (bge_m3_5s only)
+    holder.clear()
+    toks.clear()
+    single = OnnxEnsembleModel(tmp_path, model_tags=("bge_m3_5s",))
+    assert single.active_tags == ("bge_m3_5s",)
+    assert len(single.members) == 1
+    assert single.results["val_post_accuracy"] == pytest.approx(0.7548)
+    assert single.test_results["post_context_accuracy"] == pytest.approx(0.69)
