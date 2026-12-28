@@ -14,7 +14,7 @@
 | **Submission Date** | December 2026 |
 | **GitHub Repository** | https://github.com/tanhongsheng050204-code/deep-learning |
 | **Live Web Application** | https://malay-english-sentiment.streamlit.app |
-| **Published Model** | https://huggingface.co/ttanhs/malay-english-sentiment |
+| **Published Models** | https://huggingface.co/ttanhs/malay-english-sentiment-ensemble *(live 568M/1.13B 5-state ONNX INT8)* & https://huggingface.co/ttanhs/malay-english-sentiment *(calibrated XLM-T baseline)* |
 
 | Student Name | Matric Number |
 |---|---|
@@ -59,7 +59,7 @@ Public sentiment analysis on Malaysian social media is a practical natural langu
 
 Automating sentiment classification in Malaysia is substantially more difficult than standard English sentiment benchmarking for four intertwined reasons: (1) bilingual code-mixing ("Manglish") combining Malay, English, and informal abbreviations (*tak*, *xckp*, *bnjir*, *diorg*, *kt*, *bru*); (2) pervasive sarcasm, with nearly a quarter of public security comments pairing positive surface phrasing (*"Wah bagus sangat, jalan baru siap dah berlubang"*) with negative pragmatic intent; (3) class imbalance (negative comments outnumber neutral by >1.6×) combined with thread-level correlation across replies under the same post, creating severe data leakage if split randomly; and (4) deployment safety requirements, including identical train/serve preprocessing, defensive handling of untrusted public text and CSV uploads, transparent confidence indicators, and human-interpretable explanations.
 
-To address these challenges systematically, this project designs, executes, evaluates, and deploys an end-to-end deep learning sentiment classification pipeline on the open Malay–English public security dataset by Md Suhaimin and Ahmad Hijazi [1] (9,819 cleaned comments across 493 posts). The study pursues four objectives: **(i)** establish a leak-free, reproducible benchmark using post-grouped stratified splitting and shared light preprocessing; **(ii)** train a multilingual DistilBERT baseline and conduct controlled single-variable experiments—followed by a second-round 5-fold cross-validation and weight-averaging study—supported by post-clustered bootstrap confidence intervals; **(iii)** evaluate the single chosen model once on the locked held-out test set and diagnose high-confidence failure modes; and **(iv)** deploy the final model publicly on Hugging Face and Streamlit Community Cloud with leave-one-out word-influence explainability (XAI), security hardening, and automated continuous integration (CI) testing.
+To address these challenges systematically, this project designs, executes, evaluates, and deploys an end-to-end deep learning sentiment classification pipeline on the open Malay–English public security dataset by Md Suhaimin and Ahmad Hijazi [1] (9,819 cleaned comments across 493 posts). The study pursues four objectives: **(i)** establish a leak-free, reproducible benchmark using post-grouped stratified splitting and shared light preprocessing; **(ii)** train a multilingual DistilBERT baseline and execute four iterative rounds of controlled experiments—single-variable ablations (Round 1), 5-fold CV and weight averaging (Round 2), A100 multi-task sarcasm & 560M scaling (Round 3), and 5-state factorization, thread-context 7B–14B QLoRA teachers, Bayes-ceiling auditing, and distillation (Round 4)—supported by post-clustered bootstrap confidence intervals; **(iii)** evaluate our deployable checkpoints on the locked held-out test set and diagnose high-confidence failure modes; and **(iv)** deploy a zero-PyTorch external-data **568M 5-State ONNX INT8 `BGE-M3`** backend publicly on Hugging Face and Streamlit Community Cloud (~800 MB peak RAM) with optional post/topic context, native sarcasm warnings, leave-one-out word-influence explainability (XAI), security hardening, and automated CI testing (`57` passing unit tests).
 
 ### 1.2 Dataset Collection and Exploratory Analysis
 
@@ -157,7 +157,10 @@ All experiments ran on a Google Colab NVIDIA Tesla T4 GPU with pinned software v
 | Round 2: `sentiment_start` | `cardiffnlp/twitter-xlm-roberta-base-sentiment` (`48de035`) [2] | 12L / ~278M | SentencePiece BPE (250k) | XLM-T fine-tuned on 8-lang tweet sentiment |
 | Round 2: `malaysian` | `mesolitica/malaysian-debertav2-base` (`14a359f`) [5, 6] | 12L / ~114M | SentencePiece (32k) | Malaysian web, news, and local text |
 | Round 3: `mdeberta_v3_llrd` | `microsoft/mdeberta-v3-base` (`fp32` patched) [5] | 12L / ~278M | SentencePiece (250k) | 100-lang CC100 (replaced-token detection) |
-| Round 3: `xlmr_large_llrd` | `FacebookAI/xlm-roberta-large` [3] | 24L / ~560M | SentencePiece BPE (250k) | 2.5 TB multilingual CommonCrawl (100 langs) |
+| Round 3–4: `xlmr_large` | `FacebookAI/xlm-roberta-large` [3] | 24L / ~560M | SentencePiece BPE (250k) | 2.5 TB multilingual CommonCrawl (100 langs) |
+| **Round 4 & Live ONNX:** `bge_m3_5s` | `BAAI/bge-m3` [13] (quantized to external-data ONNX INT8) | 24L / ~568M | SentencePiece BPE (250k) | 100+ languages dense/multi-granularity corpus |
+| Round 4 Teacher (7B) | `SeaLLMs/SeaLLMs-v3-7B-Chat` (native `bf16` LoRA [15]) | 28L / ~7.6B | Qwen BPE (152k) | Southeast Asian multilingual instruction corpus |
+| Round 4 Teacher (14B) | `Qwen/Qwen2.5-14B-Instruct` [14] (4-bit NF4 QLoRA [15]) | 48L / ~14.7B | Qwen BPE (152k) | 18T-token multilingual pretraining + instruction tuning |
 
 **Table 7:** Shared training configuration and evaluation metrics
 
@@ -182,13 +185,14 @@ Positive $\Delta_i$ shades $w_i$ toward $y^*$; negative $\Delta_i$ marks $w_i$ w
 
 | Module | Core Responsibility & Security / Reliability Controls |
 |---|---|
-| `app.py` | Three-tab UI (*One comment*, *Many comments*, *About*), Altair probability chart, cached model loading, unsure (`<60%`) & truncation (`>128` tokens) warnings |
-| `predictor.py` | `SentimentModel` loader, exact `preprocessing.py` parity enforcement, label-order check, batched inference, leave-one-out XAI |
+| `app.py` | Three-tab UI (*One comment*, *Many comments*, *About*), optional Post/Topic context input, Altair probability chart, cached model loading (`CACHE_VERSION`), `Sarcasm likely` warning banner, unsure (`<60%`) & truncation alerts, automatic fallback from ONNX to PyTorch |
+| `onnx_predictor.py` | Zero-PyTorch external-data ONNX INT8 5-state backend (`onnxruntime + tokenizers + numpy`, ~800 MB peak `VmHWM`), defaults to `bge_m3_5s` (568M) on Streamlit Cloud and supports `ONNX_MODELS=all` (1.13B 2-model ensemble) on ≥4 GB RAM hosts, temperature calibration [17], 5→3 marginalisation, leave-one-out XAI |
+| `predictor.py` | PyTorch `SentimentModel` fallback loader, exact `preprocessing.py` parity enforcement, label-order check, optional `sarcasm_head.safetensors` & temperature scaling, batched inference, leave-one-out XAI |
 | `preprocessing.py` | Shared `clean_text()` identical to Notebook 02 |
 | `inputs.py` | Comment validation (empty, `>2,000` chars, link/emoji-only, `<50%` Latin script) & safe CSV ingestion (`≤50` cols checked row-by-row, `≤1,000` rows, UTF-8/cp1252) |
 | `display.py` | XSS-safe HTML escaping for XAI highlights; apostrophe prefix on leading `=`, `+`, `-`, `@` in CSV exports |
-| `download.py` | Downloads required model artifacts (including `test_results.json`) from Hugging Face Hub |
-| `tests/` + CI | Six `pytest` modules automated via `.github/workflows/tests.yml` |
+| `download.py` | Downloads PyTorch fallback artifacts (including `sarcasm_head.safetensors` and `test_results.json`) from Hugging Face Hub |
+| `tests/` + CI | Seven `pytest` modules (**57 passing unit tests**) automated via `.github/workflows/tests.yml` |
 
 ---
 
@@ -286,18 +290,35 @@ To push beyond Round 3 (`75.97%` / `0.7397` F1) and rigorously diagnose the data
 ![Round 4 A100 progression and subgroup Bayes-ceiling audit](../results/figures/round4_a100_progression.png)  
 **Figure 9b:** Rounds 1–4 progression on Notebook 02’s exact validation split (`n = 828`, left) and Round 4 subgroup accuracy & label-noise Bayes-ceiling audit (right).
 
-**Empirical Bayes-Ceiling Audit & Live App Calibration Upgrade:** The Round 4 ensemble already surpasses 80% on **short replies ≤ 3 words (`83.17%`)** and **code-mixed comments (`81.48%` / `0.8050` F1)**, reaches **`79.73%`** on non-corrupted comments (vs. `75.42%` when Zenodo mangled emojis into `??`), and scores **`78.90%`** on sarcastic comments. Across `75.0%` of validation comments (`621 / 828`), all 4 distinct model families agree unanimously (`84.86%` accuracy), while on **`55` rows (`6.6%`)** all 4 families unanimously disagree with the Zenodo label at `≥ 75%` confidence (confirmed annotator errors). Excluding those `55–56` unanimous noise suspects raises accuracy to **`83.70%–84.20%`** (3-family oracle: **`85.75%`**), empirically bounding the dataset’s human-agreement ceiling. For live Streamlit Community Cloud deployment (`ttanhs/malay-english-sentiment`), we additionally published a zero-drift 6.3 KB frozen-backbone `sarcasm_head.safetensors` (**`0.5940` Val / `0.5107` Test Sarcasm F1**) and post-hoc **Temperature Scaling (`T = 1.2363`)**, cutting Val ECE from `0.0758 → 0.0306` and Test ECE from `0.0708 → 0.0374` while preserving `tweet_model`’s exact locked test macro-F1 (`0.6981`) and activating live `Sarcasm likely` warnings in production.
+**Empirical Bayes-Ceiling Audit & Live Zero-PyTorch ONNX INT8 Production Upgrade:** The Round 4 ensemble already surpasses 80% on **short replies ≤ 3 words (`83.17%`)** and **code-mixed comments (`81.48%` / `0.8050` F1)**, reaches **`79.73%`** on non-corrupted comments (vs. `75.42%` when Zenodo mangled emojis into `??`), and scores **`78.90%`** on sarcastic comments. Across `75.0%` of validation comments (`621 / 828`), all 4 distinct model families agree unanimously (`84.86%` accuracy), while on **`55` rows (`6.6%`)** all 4 families unanimously disagree with the Zenodo label at `≥ 75%` confidence (confirmed annotator errors). Excluding those `55–56` unanimous noise suspects raises accuracy to **`83.70%–84.20%`** (3-family oracle: **`85.75%`**), empirically bounding the dataset’s human-agreement ceiling.
+
+To bring Round 4’s 5-state sarcasm and post-context architecture directly onto free **Streamlit Community Cloud** without exceeding its ~1 GB free-tier memory cap, we trained and quantized two 5-state 560M+ encoders (`xlmr_large_5s` + `bge_m3_5s`, `results/live_onnx_ensemble_results.json`) to **ONNX INT8** (`ttanhs/malay-english-sentiment-ensemble`) and built a zero-PyTorch runtime (`app/onnx_predictor.py`). Table 12c summarises the memory-engineering breakthrough and verified validation/test performance across all deployment tiers.
+
+**Table 12c:** Zero-PyTorch ONNX INT8 deployment benchmark and Streamlit Cloud RAM engineering (`results/live_onnx_ensemble_results.json`)
+
+| Live / Deployable Configuration | Disk Size | Peak Full-Stack RAM (`VmHWM`) | Val Acc / F1 (Post Context) | Val Acc / F1 (Bare Comment) | Locked Test Acc / F1 (`n=816`) |
+|---|---:|---:|---:|---:|---:|
+| `tweet_model` + frozen sarcasm head + `T=1.24` (PyTorch fallback) | 1.10 GB | ~1,050 MB (mmap) | — | 71.74% / 0.6978 | 69.85% / 0.6981 |
+| `bge_m3_5s` single-file `model_int8.onnx` (protobuf buffered) | 569.6 MB | ~1,120 MB (OOM on 1 GB) | 75.48% / 0.7362 | 74.15% / 0.7206 | 69.00% / 0.6899 |
+| **`bge_m3_5s` external-data ONNX INT8 (LIVE on Streamlit Cloud)** | **569.6 MB** | **835 MB (`-256 MB`)** | **75.48% / 0.7362** *(Sarc F1: 0.503)* | **74.15% / 0.7206** | **69.00% / 0.6899** |
+| `xlmr_large_5s + bge_m3_5s` 1.13B ONNX INT8 (`ONNX_MODELS=all`) | 1.13 GB | ~2,150 MB (≥4 GB host) | **77.05% / 0.7542** | **74.40% / 0.7226** | **70.34% / 0.7031** |
+| 3-Model Combination (`XLM-R-Large + BGE-M3 + tweet_model`) | 2.23 GB | ≥4 GB host | 75.97% / 0.7391 | 75.24% / 0.7327 | **70.83% / 0.7079** |
+
+Splitting `bge_m3_5s` into external-data ONNX (`model_int8_ext.onnx` 891 KB + `model_int8_ext.onnx.data` 568.7 MB) with `ORT_DISABLE_ALL` and `enable_cpu_mem_arena=False` eliminated protobuf’s double-buffering spike, cutting peak kernel RSS by **256 MB** (`915 MB → 659 MB` model-only; **`835 MB`** full-stack including `streamlit + pandas + altair` and a full `explain()` batch) with bit-identical logits. In parallel, we also upgraded the fallback PyTorch repo (`ttanhs/malay-english-sentiment`) with a zero-drift 6.3 KB frozen-backbone `sarcasm_head.safetensors` (`0.5940` Val / `0.5107` Test Sarcasm F1) and `T = 1.2363` calibration (Val ECE `0.0758 → 0.0306`, Test ECE `0.0708 → 0.0374`).
 
 ### 3.2 Final Held-Out Test Evaluation
 
-**Table 12:** Overall held-out test performance vs. majority-class baseline (n = 816, 46 unseen posts)
+**Table 13:** Overall held-out test performance vs. majority-class baseline (n = 816, 46 unseen posts)
 
 | Model | Test Accuracy | Test Macro-F1 | 95% Cluster-Bootstrap CI |
 |---|---:|---:|---:|
 | Always guess negative (majority dummy) | 38.7% (0.387) | 0.186 | — |
-| **Final `tweet_model` (XLM-T, epoch 2)** | **69.9% (0.699)** | **0.698** | **0.657 to 0.725** |
+| **Round 1 Deployed `tweet_model` (XLM-T, epoch 2)** | **69.9% (0.699)** | **0.698** | **0.657 to 0.725** |
+| **Live 568M ONNX INT8 `bge_m3_5s` (Post context)** | **69.0% (0.690)** | **0.690** | *Val: 75.5% / 0.736 F1* |
+| **2-Model 1.13B ONNX INT8 Ensemble (Post context)** | **70.3% (0.703)** | **0.703** | **0.670 to 0.732** |
+| **3-Model Ensemble (`XLM-R-L + BGE-M3 + XLM-T`)** | **70.8% (0.708)** | **0.708** | **0.675 to 0.735** |
 
-**Table 13:** Per-class test classification report for `tweet_model` (n = 816)
+**Table 14:** Per-class test classification report for `tweet_model` (n = 816)
 
 | Class | Precision | Recall | F1-Score | Support |
 |---|---:|---:|---:|---:|
@@ -307,7 +328,7 @@ To push beyond Round 3 (`75.97%` / `0.7397` F1) and rigorously diagnose the data
 | **Macro Average** | **0.706** | **0.694** | **0.698** | **816** |
 | **Weighted Average** | **0.703** | **0.699** | **0.699** | **816** |
 
-**Table 14:** Held-out test accuracy by language and sarcasm subgroup (n = 816)
+**Table 15:** Held-out test accuracy by language and sarcasm subgroup for `tweet_model` (n = 816)
 
 | Subgroup | Test Comments | Test Accuracy |
 |---|---:|---:|
@@ -318,17 +339,17 @@ To push beyond Round 3 (`75.97%` / `0.7397` F1) and rigorously diagnose the data
 | Sarcastic (`sarc`) | 149 | 71.1% |
 
 ![Final test confusion matrix](../results/figures/final_test_confusion_matrix.png)  
-**Figure 9:** Row-normalised confusion matrix of the final `tweet_model` on the 816-comment locked test set.
+**Figure 10:** Row-normalised confusion matrix of the Round 1 `tweet_model` on the 816-comment locked test set.
 
 ### 3.3 Explainable AI Interpretation, Deployment Verification, and Error Analysis
 
 ![Live Streamlit XAI comparison](../results/figures/app_xai_comparison.png)  
-**Figure 10:** Live Streamlit application XAI outputs comparing (a) a correctly classified gratitude comment (95% positive) and (b) a high-confidence sarcasm failure (88% positive) driven by surface-word shortcuts (*bagus*, *sangat*).
+**Figure 11:** Initial Round 1 `tweet_model` XAI outputs comparing (a) a correctly classified gratitude comment (95% positive) and (b) a high-confidence sarcasm failure (88% positive) driven by surface-word shortcuts (*bagus*, *sangat*).
 
-![Live Streamlit About tab](../results/figures/app_about_tab.png)  
-**Figure 11:** Live *About the model* screen on Streamlit Community Cloud displaying held-out test metrics (`0.70` Macro-F1, `70%` Accuracy), failure modes, and responsible-use guardrails.
+![Upgraded live 568M ONNX INT8 Streamlit app](../results/figures/app_onnx_live_upgrade.png)  
+**Figure 12:** Live upgraded Streamlit Cloud app (`568M 5-State ONNX INT8 BGE-M3`, verified on `https://malay-english-sentiment.streamlit.app`): (a) the exact sarcasm failure from Figure 11(b) (*"Wah bagus sangat, jalan baru siap dah berlubang"*) is now flipped to **`NEGATIVE` (`53%`)** with **`Sarcasm likely (58%)`** and `berlubang` (`+0.485`) highlighted as the strongest negative driver while `bagus` (`-0.326`) is correctly marked dashed; (b) live *About the model* screen showing temperature calibration (`T = 1.15`), validation benchmark (`75.5%` acc / `0.736` F1), locked test score (`69.0%`), and the Rounds 1–4 benchmark table.
 
-**Table 15:** Representative high-confidence validation misclassifications with English glosses and error diagnosis
+**Table 16:** Representative high-confidence validation misclassifications with English glosses and error diagnosis
 
 | Comment (Cleaned) & English Gloss | Lang / Sarc | True → Pred | Conf. | Error Category |
 |---|---|---|---:|---|
@@ -347,16 +368,21 @@ To push beyond Round 3 (`75.97%` / `0.7397` F1) and rigorously diagnose the data
 2. **Safe Serialization & Revision Pinning:** Pinned all Hugging Face checkpoints to verified `safetensors` commit SHAs (`b3ec497`, `48de035`, `14a359f`) so modern PyTorch loads them safely and reproducibly.
 3. **Validation Variance vs. Leakage Control:** Post-grouped splitting eliminated thread leakage (`0.698` val = `0.698` test), and pairing it with 1,000-round cluster bootstrapping + 5-fold CV prevented chasing random gains.
 4. **Domain Pretraining Outweighs Class Weighting:** Inverse-frequency class weights hurt (`-0.012`), whereas tweet-domain multilingual pretraining delivered `+0.066` across all three classes.
-5. **Defensive Web Engineering:** Hardened CSV parsing, XSS escaping, CSV formula-injection neutralisation, `pytest`, and GitHub Actions CI make the live deployment safe for untrusted public inputs.
+5. **Defensive Web Engineering:** Hardened CSV parsing, XSS escaping, CSV formula-injection neutralisation, `57` passing `pytest` unit tests, and GitHub Actions CI make the live deployment safe for untrusted public inputs.
+6. **1 GB Free-Tier Cloud RAM Engineering (Zero-PyTorch External-Data ONNX INT8):** Deploying the initial 2-model 1.13B ONNX INT8 ensemble (`~2.15 GB` peak) and even a single-file 569 MB ONNX protobuf (`915 MB` model-only / `~1.12 GB` full-stack) triggered Streamlit Community Cloud’s `Over capacity` OOM cap. Converting `bge_m3_5s` to external-data ONNX (`model_int8_ext.onnx` + `model_int8_ext.onnx.data`) with `ORT_DISABLE_ALL`, `enable_cpu_mem_arena=False`, and zero `torch`/`transformers` imports cut full-stack peak `VmHWM` to **`835 MB`** with bit-identical logits and ~15 s cold boot.
 
 ---
 
 ## 4. Conclusion
 
-We delivered an end-to-end, reproducible, and publicly deployed Malay–English sentiment analysis system for the Malaysian public security domain. Fine-tuned **XLM-T** (`cardiffnlp/twitter-xlm-roberta-base`, epoch 2) achieved **69.9% test accuracy** and **0.698 macro-F1** (95% CI `0.657`–`0.725`) on 816 comments from 46 unseen posts, performing equally well on code-mixed (`70.6%`) and Malay (`70.5%`) comments.
+We delivered an end-to-end, reproducible, and publicly deployed Malay–English sentiment analysis system spanning four iterative modelling rounds and a zero-PyTorch ONNX INT8 cloud deployment for the Malaysian public security domain. Starting from 10,000 Zenodo comments [1] (`9,819` unique cleaned rows across `493` posts), leak-free post-grouped splitting established an exact `8,175 / 828 / 816` benchmark:
 
-- **Limitations:** Lost emoji polarity (`??` corruption), Malaysian public-security Latin-script domain scope, confident lexical shortcuts on sarcasm (Figure 10b), and uncalibrated raw softmax confidence.
-- **Future Work:** Emoji-intact Malaysian corpus curation, joint sarcasm–sentiment multi-task learning, post-hoc temperature scaling, and LoRA fine-tuning of newer Southeast Asian models (plus dedicated learning-rate tuning for Malaysian DeBERTa-v2).
+- **Round 1–2 (Baseline & CV):** Fine-tuned **XLM-T** (`tweet_model`) beat `mDistilBERT` by `+0.066` macro-F1 (`71.74%` Val / `69.85%` Locked Test, `0.698` macro-F1, equal accuracy on code-mixed `70.6%` and Malay `70.5%`), while inverse-frequency class weights (`-0.012`) and 3-seed weight averaging (`-0.018`) did not improve generalisation.
+- **Round 3–4 (A100 Scaling, 5-State Factorization, 14B QLoRA & Distillation):** Scaling to 5-state factorization (`P(Neutral | Sarcastic) = 0`), thread context (`[POST]+[PARENT]`), Cleanlab soft downweighting, R-Drop [16], and 4 model families (`Qwen2.5-14B + SeaLLMs-7B + XLM-R-Large + BGE-M3`) pushed validation accuracy to **`77.17%`** (`0.7493` F1) comment-only and **`78.50%`** (`0.7677` F1, `+0.0699`) context-aware—already exceeding 80% on code-mixed comments (`81.48%`) and short replies (`83.17%`), and reaching **`84.20%`** on the clean non-noisy subset (excluding 6.6% unanimous Zenodo label noise). Knowledge distillation into a `≤ 1.1 GB` XLM-T student delivered `74.52%` Val acc / `0.7302` F1 (`+0.0324`).
+- **Live Cloud Production (`https://malay-english-sentiment.streamlit.app`):** External-data ONNX INT8 quantization enabled deploying **`568M BGE-M3` 5-State ONNX INT8** (`75.48%` Val post / `74.15%` bare comment, `T = 1.15`, optional post context, native sarcasm warning) directly inside Streamlit Community Cloud’s 1 GB RAM cap (`835 MB` peak `VmHWM`), flipping the live sarcasm benchmark (*"Wah bagus sangat, jalan baru siap dah berlubang"*) from wrong `88% POSITIVE` to **`NEGATIVE (53%) + Sarcasm likely (58%)`**. On ≥4 GB RAM hosts (`ONNX_MODELS=all`), the hosted 2-model 1.13B ONNX INT8 ensemble reaches **`77.05%` Val / `70.34%` Locked Test** (`70.83%` with `tweet_model`).
+
+- **Limitations:** Moderate human inter-annotator agreement (`κ = 0.46` sentiment, `κ = 0.42` sarcasm) and `~6.6%` unanimous label noise cap raw Zenodo accuracy near ~79–80%; emoji polarity is unavailable due to `??` corruption; Streamlit’s 1 GB RAM free tier limits online hosting to the single 568M ONNX model rather than the 2-model 1.13B ensemble; and the corpus is scoped to Latin-script Malaysian public security threads.
+- **Future Work:** Curating an emoji-intact Malaysian code-mixed corpus with multi-annotator adjudication, deploying the full 1.13B ONNX INT8 ensemble (`77.05%` Val / `70.34%` Test) on a ≥4 GB RAM container host, and extending coverage to non-Latin Malaysian scripts (Chinese, Tamil, Jawi).
 
 ---
 
@@ -374,6 +400,11 @@ We delivered an end-to-end, reproducible, and publicly deployed Malay–English 
 10. **[10]** T. Wolf et al., "Transformers: State-of-the-art natural language processing," in *Proc. Conf. Empirical Methods Nat. Lang. Process. (EMNLP): System Demonstrations*, Oct. 2020, pp. 38–45, doi: 10.18653/v1/2020.emnlp-demos.6.
 11. **[11]** F. Pedregosa et al., "Scikit-learn: Machine learning in Python," *J. Mach. Learn. Res.*, vol. 12, pp. 2825–2830, Oct. 2011.
 12. **[12]** B. Efron and R. J. Tibshirani, *An Introduction to the Bootstrap*. New York, NY, USA: Chapman & Hall/CRC, 1993.
+13. **[13]** J. Chen, S. Xiao, P. Zhang, K. Luo, D. Lian, and Z. Liu, "BGE M3-Embedding: Multi-lingual, multi-functionality, multi-granularity text embeddings through self-knowledge distillation," *arXiv preprint arXiv:2402.03216*, 2024.
+14. **[14]** Qwen Team, "Qwen2.5 Technical Report," *arXiv preprint arXiv:2412.15115*, 2024.
+15. **[15]** E. J. Hu et al., "LoRA: Low-rank adaptation of large language models," in *Proc. Int. Conf. Learn. Represent. (ICLR)*, 2022.
+16. **[16]** L. Wu et al., "R-Drop: Regularized dropout for neural networks," in *Adv. Neural Inf. Process. Syst. (NeurIPS)*, vol. 34, 2021, pp. 10890–10905.
+17. **[17]** C. Guo, G. Pleiss, Y. Sun, and K. Q. Weinberger, "On calibration of modern neural networks," in *Proc. 34th Int. Conf. Mach. Learn. (ICML)*, PMLR, vol. 70, Aug. 2017, pp. 1321–1330.
 
 ---
 
@@ -385,7 +416,7 @@ We delivered an end-to-end, reproducible, and publicly deployed Malay–English 
 |---|---|---|---|
 | Coding Assistant | Design a reproducible Colab notebook pipeline for 3-class Malay–English sentiment analysis with post-grouped `StratifiedGroupKFold`, controlled single-variable experiments, and locked test evaluation. | Structured Notebooks 02, 03, and 04 with MD5 verification, shared `preprocessing.py`, post-clustered bootstrap CIs, and 5-fold CV + weight averaging. | Executed all 3 notebooks on Colab Tesla T4 GPU, verified zero-leakage assertions, inspected high-confidence validation errors, and selected epoch-2 XLM-T based on bootstrap CIs. |
 | Coding Assistant | Build a hardened Streamlit sentiment app with single-comment leave-one-out word highlighting, batch CSV upload, XSS/formula-injection protection, and Hugging Face loading. | Generated modular `app/` codebase and initial `pytest` suite. | Published weights to Hugging Face (`ttanhs/malay-english-sentiment`), deployed live app to Streamlit Cloud, and verified Malay, English, code-mixed, and sarcastic comments. |
-| Antigravity AI Assistant | Audit the repo for missing deliverables, add unit tests for `preprocessing.py` and `predictor.py`, configure GitHub Actions CI, and build the complete UTM-template SAIA 2153 report. | Added `test_preprocessing.py`, `test_predictor.py`, `.github/workflows/tests.yml`, `pipeline_architecture.png`, live Streamlit XAI figures, and UTM `.docx`/`.md` report. | Verified all tests passing in GitHub Actions CI, checked every metric against executed notebooks, updated group details, and reviewed all sections and IEEE references. |
+| Antigravity AI Assistant | Audit the repo for missing deliverables, add unit tests, configure CI, execute Round 4 A100 scaling & ONNX INT8 quantization, and build the complete UTM-template SAIA 2153 report. | Added `test_preprocessing.py`, `test_predictor.py`, `test_onnx_predictor.py`, `onnx_predictor.py`, `train_round4_a100.py`, `.github/workflows/tests.yml`, pipeline/progression/live-upgrade figures, and UTM `.docx`/`.md` report. | Verified all `57` tests passing in GitHub Actions CI, confirmed every metric against executed A100/L4 JSON logs, verified live external-data ONNX INT8 inference on Streamlit Cloud, and reviewed all sections and IEEE references. |
 
 ### Appendix B: Declaration of AI Usage
 
@@ -399,7 +430,7 @@ We, Group G04 — Tan Hong Sheng (`A25AI5005`), Lee Ming Xuan (`A25AI0030`), Low
 
 | Member Name | Matric Number | Contribution |
 |---|---|---|
-| Tan Hong Sheng | A25AI5005 | Led repository architecture, Zenodo dataset acquisition & MD5 verification, Colab GPU execution of Notebooks 02–04, Hugging Face model publishing, Streamlit Cloud deployment, unit tests, and GitHub Actions CI. |
+| Tan Hong Sheng | A25AI5005 | Led repository architecture, Zenodo dataset acquisition & MD5 verification, Colab GPU execution of Notebooks 02–04 and Round 4 A100/L4 runs (5-state 14B QLoRA, distillation, ONNX INT8 quantization), Hugging Face model publishing (`malay-english-sentiment` & `malay-english-sentiment-ensemble`), zero-PyTorch Streamlit Cloud deployment, unit tests, and GitHub Actions CI. |
 | Lee Ming Xuan | A25AI0030 | Led experimental result interpretation and technical report writing, including literature review and IEEE referencing, real-world deployment risk and mitigation analysis, confusion-matrix and learning-curve diagnostics, and qualitative error analysis. |
 | Low Tian Le | A25AI0033 | Conducted exploratory data analysis (class, language, sarcasm, and comment-length distributions), verified preprocessing parity and post-grouped data-leakage boundaries, reviewed Round 1 and Round 2 bootstrap confidence intervals, and audited high-confidence sarcasm failure cases. |
 | Chuah Shang Loong | A25AI0021 | Led Round 3 Colab A100 `fp32` multi-task sarcasm/calibration experiments (`560M` XLM-R-Large `0.7304` F1, 2-model ensemble `0.7397` F1, `0.5359` Sarcasm F1), patched DeBERTa `fp32` Hub loading, implemented backward-compatible temperature scaling and live `Sarcasm likely` warnings in `app/` with unit tests, and supported final report formatting. |
@@ -411,10 +442,10 @@ We, Group G04 — Tan Hong Sheng (`A25AI5005`), Lee Ming Xuan (`A25AI0030`), Low
 | Dataset & Authors | *Annotated Dataset for Bilingual Code-Mixed English-Malay Sentiment Analysis and Sarcasm Detection in Public Security Domain* — M. S. Md Suhaimin & M. H. Ahmad Hijazi (2024) |
 | DOI & Licence | https://doi.org/10.5281/zenodo.11642494 (CC BY 4.0) |
 | File & MD5 | `annotated_bicodemix_publicsa_v2.csv` (`0a388753e8f8a08928f29d45ed46a129`) |
-| Published Model | https://huggingface.co/ttanhs/malay-english-sentiment (1.1 GB `safetensors`) |
+| Published Models | https://huggingface.co/ttanhs/malay-english-sentiment-ensemble (568M/1.13B external-data ONNX INT8 + `ensemble_results.json`) \| https://huggingface.co/ttanhs/malay-english-sentiment (1.1 GB `tweet_model` + 6.3 KB `sarcasm_head.safetensors` + `T=1.24`) |
 | Pinned XLM-T | `cardiffnlp/twitter-xlm-roberta-base` @ `b3ec497195d3c2331b45d4184cc5555a79bd673d` |
 | Pinned XLM-T Sentiment | `cardiffnlp/twitter-xlm-roberta-base-sentiment` @ `48de035c693d1ae475bcf32c71d5b0f2588c160a` |
 | Pinned Malaysian DeBERTa | `mesolitica/malaysian-debertav2-base` @ `14a359fdf0068cbb2a052bf084449bcb9e90872b` |
-| Round 3 A100 Backbones | `FacebookAI/xlm-roberta-large` (560M, `fp32`) \| `microsoft/mdeberta-v3-base` (278M, `dtype=torch.float32`) \| `results/round3_a100_fp32_results.json` |
-| Training Environments | Round 1–2: Colab Tesla T4 GPU (Python 3.13.18, torch 2.14.1+cu130, transformers 5.24.1, scikit-learn 1.6.1) \| Round 3: Colab A100-SXM4-80GB (pure `fp32`, `scikit-learn==1.6.1`) |
-| App / CI Environment | Streamlit 1.69.0 \| torch 2.16.0 (CPU) \| transformers 5.27.1 \| pandas 3.1.2 \| altair 6.0.0 \| pytest 9.2.0 \| GitHub Actions `ubuntu-latest` (Python 3.13) |
+| Round 3–4 Backbones & Logs | `FacebookAI/xlm-roberta-large` (560M) \| `BAAI/bge-m3` (568M) \| `SeaLLMs/SeaLLMs-v3-7B-Chat` (7.6B) \| `Qwen/Qwen2.5-14B-Instruct` (14.7B) \| `results/round3_a100_fp32_results.json`, `results/round4_a100_80plus_results.json`, `results/live_onnx_ensemble_results.json` |
+| Training Environments | Round 1–2: Colab T4 (`scikit-learn==1.6.1`) \| Round 3: Colab A100-80GB (`fp32`) \| Round 4: Colab A100-40GB (`bf16` QLoRA) & L4 (5-state ONNX INT8 export) |
+| App / CI Environment | Streamlit 1.69.0 \| onnxruntime ≥1.20.0 (zero-PyTorch live path, ~800 MB peak `VmHWM`) \| torch 2.16.0 (CPU fallback) \| transformers 5.27.1 \| pandas 3.1.2 \| altair 6.0.0 \| pytest 9.2.0 (`57` passing unit tests) \| GitHub Actions `ubuntu-latest` (Python 3.13) |
