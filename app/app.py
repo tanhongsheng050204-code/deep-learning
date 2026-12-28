@@ -13,7 +13,7 @@ from onnx_predictor import LABELS, OnnxEnsembleModel, OnnxModelError, download_o
 MODEL_DIR = Path(os.environ.get("MODEL_DIR", Path(__file__).resolve().parent.parent / "model"))
 ENSEMBLE_DIR = Path(os.environ.get("ENSEMBLE_DIR", Path(__file__).resolve().parent.parent / "model_ensemble"))
 DEFAULT_ENSEMBLE_REPO = "ttanhs/malay-english-sentiment-ensemble"
-CACHE_VERSION = "r4-onnx-v2"  # bump to invalidate @st.cache_resource on Streamlit Cloud hot-reload
+CACHE_VERSION = "r4-onnx-v3"  # bump to invalidate @st.cache_resource on Streamlit Cloud hot-reload
 UNSURE_BELOW = 0.6  # below this, tell the user the model is not confident
 EXAMPLES = {
     "Thanks": "Terima kasih abang bomba, cepat sampai tolong kami",
