@@ -1,13 +1,17 @@
 """Malay-English comment sentiment workbench (Hallmark Bloom UI). Run with: streamlit run app.py"""
 import html
-import math
+import importlib
 import os
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 
-from display import COLORS, highlighted_words, to_csv
+import display as _display_mod
+_display_mod = importlib.reload(_display_mod)  # ensure Streamlit Cloud hot-reload picks up display.py edits
+COLORS = _display_mod.COLORS
+highlighted_words = _display_mod.highlighted_words
+to_csv = _display_mod.to_csv
 from inputs import MAX_CHARACTERS, MAX_ROWS, InputError, check_comment, guess_comment_column, read_csv
 from onnx_predictor import LABELS, OnnxEnsembleModel, OnnxModelError, download_onnx_ensemble, resolve_model_tags
 
@@ -80,7 +84,7 @@ html, body { overflow-x: clip; }
 
 .block-container {
   max-width: 1140px;
-  padding-top: 2rem !important;
+  padding-top: 4.5rem !important;
   padding-bottom: 3rem !important;
 }
 
@@ -229,12 +233,16 @@ button[data-baseweb="tab"][aria-selected="true"] {
 }
 .bm-verdict-row {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
+  gap: 1.25rem;
   padding-bottom: 1.15rem;
   border-bottom: 1px solid var(--bm-rule);
+}
+.bm-verdict-col {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .bm-verdict {
   font-family: var(--bm-font);
@@ -250,17 +258,21 @@ button[data-baseweb="tab"][aria-selected="true"] {
   margin-top: 0.3rem;
 }
 .bm-ring-wrap {
-  position: relative;
   width: 82px;
   height: 82px;
+  border-radius: 50%;
+  padding: 6.5px;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  box-sizing: border-box;
 }
-.bm-ring-center {
-  position: absolute;
-  inset: 0;
+.bm-ring-inner {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: var(--bm-sheet);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -554,9 +566,7 @@ def render_diagnostic_stage(result, model):
     temp = getattr(model, "temperature", 1.0)
     used_ctx = result.get("used_context", False)
 
-    radius = 33
-    circ = 2 * math.pi * radius
-    offset = circ * (1.0 - max(0.0, min(1.0, confidence)))
+    conf_deg = max(0.0, min(1.0, confidence)) * 360.0
     sub_note = (
         "Uncertain (&lt;60%) — read the comment carefully before relying on it."
         if confidence < UNSURE_BELOW
@@ -603,18 +613,14 @@ def render_diagnostic_stage(result, model):
     st.html(f"""
     <div class="bm-card">
       <div class="bm-verdict-row">
-        <div>
+        <div class="bm-verdict-col">
           <div class="bm-label">The model reads this as</div>
           <div class="bm-verdict" style="color: {color};">{label.title()}</div>
           <div class="bm-verdict-note">{sub_note}</div>
         </div>
-        <div class="bm-ring-wrap" aria-label="{confidence:.0%} model confidence">
-          <svg width="82" height="82" viewBox="0 0 82 82" style="transform: rotate(-90deg);">
-            <circle cx="41" cy="41" r="{radius}" fill="none" stroke="var(--bm-rule)" stroke-width="6.5" />
-            <circle cx="41" cy="41" r="{radius}" fill="none" stroke="{color}" stroke-width="6.5"
-                    stroke-linecap="round" stroke-dasharray="{circ:.2f}" stroke-dashoffset="{offset:.2f}" />
-          </svg>
-          <div class="bm-ring-center">
+        <div class="bm-ring-wrap" aria-label="{confidence:.0%} model confidence"
+             style="background: conic-gradient({color} {conf_deg:.1f}deg, var(--bm-rule) 0deg);">
+          <div class="bm-ring-inner">
             <span class="bm-ring-pct">{confidence:.0%}</span>
             <span class="bm-ring-sub">conf</span>
           </div>
@@ -719,8 +725,8 @@ def single_comment(model):
                     context = st.text_input(
                         "Post or topic context (optional)",
                         key="context",
-                        placeholder="e.g. Jalan raya baru diturap di Selangor — helps on short replies & sarcasm",
-                        help="Leave blank to classify the comment on its own.",
+                        placeholder="e.g. Jalan raya baru diturap di Selangor",
+                        help="Optional post caption or topic — helps on short replies and sarcasm.",
                     )
                 submitted = st.form_submit_button("Check sentiment", type="primary", use_container_width=True)
 
@@ -729,7 +735,7 @@ def single_comment(model):
                 if sample_key and sample_key in EXAMPLE_CONTEXTS:
                     ctx_hint = EXAMPLE_CONTEXTS[sample_key]
                     st.button(
-                        f"Fill sample context: {ctx_hint[:38]}",
+                        "Use sample post context",
                         key="fill_sample_ctx",
                         on_click=lambda c=ctx_hint: st.session_state.update(context=c),
                     )
