@@ -7,12 +7,13 @@ import pandas as pd
 import streamlit as st
 
 from display import COLORS, highlighted_words, to_csv
-from download import download_model
 from inputs import MAX_CHARACTERS, MAX_ROWS, InputError, check_comment, guess_comment_column, read_csv
-from predictor import LABELS, ModelError, SentimentModel
+from onnx_predictor import LABELS, OnnxEnsembleModel, OnnxModelError, download_onnx_ensemble
 
 MODEL_DIR = Path(os.environ.get("MODEL_DIR", Path(__file__).resolve().parent.parent / "model"))
-CACHE_VERSION = "r4-v2"  # bump to invalidate @st.cache_resource on Streamlit Cloud hot-reload
+ENSEMBLE_DIR = Path(os.environ.get("ENSEMBLE_DIR", Path(__file__).resolve().parent.parent / "model_ensemble"))
+DEFAULT_ENSEMBLE_REPO = "ttanhs/malay-english-sentiment-ensemble"
+CACHE_VERSION = "r4-onnx-v1"  # bump to invalidate @st.cache_resource on Streamlit Cloud hot-reload
 UNSURE_BELOW = 0.6  # below this, tell the user the model is not confident
 EXAMPLES = {
     "Thanks": "Terima kasih abang bomba, cepat sampai tolong kami",
@@ -35,8 +36,19 @@ button[kind^="primary"]:hover { background: #ffb20f; border-color: #ffb20f; colo
 """
 
 
+@st.cache_resource(show_spinner="Loading 1.13B ONNX INT8 Ensemble (XLM-R-Large + BGE-M3). This happens once.")
+def load_onnx_ensemble(folder, modified, version=CACHE_VERSION):
+    return OnnxEnsembleModel(folder)
+
+
+@st.cache_resource(show_spinner="Downloading 1.13B ONNX INT8 Ensemble (1.13 GB). This can take a couple of minutes.")
+def fetch_onnx_ensemble(repo, folder, version=CACHE_VERSION):
+    download_onnx_ensemble(repo, folder, setting("HF_TOKEN"))
+
+
 @st.cache_resource(show_spinner="Loading the model. This happens once.")
 def load_model(folder, modified, version=CACHE_VERSION):  # `modified` & `version` reload when files/code change
+    from predictor import SentimentModel
     return SentimentModel(folder)
 
 
@@ -50,14 +62,30 @@ def setting(name):
 
 @st.cache_resource(show_spinner="Downloading the model (1.1 GB). This can take a few minutes.")
 def fetch_model(repo, folder, version=CACHE_VERSION):
+    from download import download_model
     download_model(repo, folder, setting("HF_TOKEN"))
 
 
 def get_model():
+    # On hosted Streamlit Cloud (MODEL_REPO set & no explicit local MODEL_DIR override),
+    # default to our zero-Torch 1.13B ONNX INT8 5-state ensemble unless DISABLE_ONNX_ENSEMBLE is set.
+    explicit_local = bool(os.environ.get("MODEL_DIR"))
+    repo = setting("MODEL_REPO")
+    ensemble_repo = setting("ENSEMBLE_REPO") or (
+        DEFAULT_ENSEMBLE_REPO if (repo and not explicit_local and not setting("DISABLE_ONNX_ENSEMBLE")) else None
+    )
+    if ensemble_repo:
+        try:
+            fetch_onnx_ensemble(ensemble_repo, str(ENSEMBLE_DIR), CACHE_VERSION)
+            mfile = ENSEMBLE_DIR / "ensemble_results.json"
+            return load_onnx_ensemble(str(ENSEMBLE_DIR), mfile.stat().st_mtime if mfile.exists() else 0, CACHE_VERSION)
+        except OnnxModelError as error:
+            st.warning(f"Falling back to single XLM-T model ({error})")
+
+    from predictor import ModelError
     weights = MODEL_DIR / "model.safetensors"
     sarc_head = MODEL_DIR / "sarcasm_head.safetensors"
     res_file = MODEL_DIR / "results.json"
-    repo = setting("MODEL_REPO")
     try:
         if repo:
             fetch_model(repo, str(MODEL_DIR), CACHE_VERSION)
@@ -292,10 +320,16 @@ def about(model):
         extras.append(f"temperature calibrated (T={temp:.2f})")
     extra_text = f" ({', '.join(extras)})" if extras else ""
     st.caption(f"Measured on {source}. Model: {config['name']}, fine-tuned from {config['model']}{extra_text}.")
+    if model.results.get("val_post_accuracy"):
+        st.caption(
+            f"Validation benchmark (n = 828): **{model.results['val_post_accuracy']:.1%} acc / "
+            f"{model.results['val_post_macro_f1']:.3f} macro-F1** with post context "
+            f"(**{model.results['val_comment_accuracy']:.1%} / {model.results['val_comment_macro_f1']:.3f}** comment-only)."
+        )
     if test and test.get("post_context_accuracy"):
         st.caption(
-            f"With optional post/topic context on the same held-out test set: "
-            f"**{test['post_context_accuracy']:.1%} accuracy** / **{test['post_context_macro_f1']:.3f} macro-F1**."
+            f"Locked held-out test set (n = 816, 46 unseen posts): "
+            f"**{test['post_context_accuracy']:.1%} acc / {test['post_context_macro_f1']:.3f} macro-F1** with post context."
         )
     with st.expander("Research benchmarks (Rounds 1–4 A100 scaling & distillation)"):
         st.dataframe(
@@ -335,6 +369,8 @@ st.html(STYLE)
 st.title("How do people feel about it?")
 st.write("Sort public comments in Malay, English or a mix of both into negative, neutral and positive.")
 sentiment_model = get_model()
+if getattr(sentiment_model, "supports_context", False):
+    st.caption("⚡ **Active backend:** 1.13B 5-State ONNX INT8 Ensemble (`XLM-R-Large` + `BGE-M3`) · Optional Post Context & Sarcasm Detection ON")
 one, many, info = st.tabs(["One comment", "Many comments", "About the model"])
 with one:
     single_comment(sentiment_model)
