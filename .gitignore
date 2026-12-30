@@ -1,5 +1,6 @@
 # Too large for GitHub, or downloaded by the scripts
 model/
+model_xlmr_large/
 data/
 *.zip
 

@@ -138,3 +138,112 @@ class SentimentModel:
         ]
         return [(word, probabilities[winner] - row[winner])
                 for word, row in zip(explained, self.predict(without))]
+
+
+class EnsembleSentimentModel:
+    """Plain-PyTorch probability-averaging ensemble of two or more SentimentModel checkpoints."""
+
+    def __init__(self, folders, weights=None):
+        self.members = [SentimentModel(folder) for folder in folders]
+        if not self.members:
+            raise ModelError("Ensemble requires at least one model folder.")
+        if weights is None:
+            weights = [1.0 / len(self.members)] * len(self.members)
+        total = float(sum(weights))
+        if len(weights) != len(self.members) or total <= 0:
+            raise ModelError("Invalid ensemble weights.")
+        self.weights = [float(w) / total for w in weights]
+        self.is_ensemble = True
+        self.supports_context = False
+        self.max_length = min(m.max_length for m in self.members)
+        self.temperature = sum(w * m.temperature for w, m in zip(self.weights, self.members))
+        self.sarcasm_threshold = 0.5
+
+        # Load verified ensemble summary if saved alongside one of the checkpoints
+        ens_meta = None
+        for folder in reversed(folders):
+            p = Path(folder) / "ensemble_results.json"
+            if p.is_file():
+                ens_meta = json.loads(p.read_text(encoding="utf-8")).get("ensemble_2model_50_50")
+                break
+        if ens_meta:
+            self.results = {
+                "config": {
+                    "name": "ensemble_2model_50_50",
+                    "model": " + ".join(m.results["config"]["model"] for m in self.members),
+                    "max_length": self.max_length,
+                },
+                "best_epoch": 2,
+                "temperature": round(self.temperature, 4),
+                "sarcasm_threshold": self.sarcasm_threshold,
+                "history": [{
+                    "epoch": 2,
+                    "val_accuracy": ens_meta["val_accuracy"],
+                    "val_macro_f1": ens_meta["val_macro_f1"],
+                }],
+            }
+            self.test_results = {
+                "comments": 816,
+                "accuracy": ens_meta["test_accuracy"],
+                "macro_f1": ens_meta["test_macro_f1"],
+                "sarcasm_f1": ens_meta["test_sarcasm_f1"],
+                "test_ece": ens_meta["test_ece"],
+            }
+        else:
+            self.results = self.members[0].results
+            self.test_results = self.members[0].test_results
+
+    @property
+    def has_sarcasm_head(self):
+        return any(m.has_sarcasm_head for m in self.members)
+
+    def predict(self, texts, batch_size=16, on_progress=None):
+        """Weighted average of each member's calibrated class probabilities."""
+        n = len(texts)
+        avg = [[0.0] * len(LABELS) for _ in range(n)]
+        for idx, (member, w) in enumerate(zip(self.members, self.weights)):
+            sub_prog = (
+                (lambda frac, i=idx: on_progress((i + frac) / len(self.members)))
+                if on_progress else None
+            )
+            rows = member.predict(texts, batch_size=batch_size, on_progress=sub_prog)
+            for r_i, row in enumerate(rows):
+                for c_i in range(len(LABELS)):
+                    avg[r_i][c_i] += w * row[c_i]
+        return avg
+
+    def predict_with_sarcasm(self, texts, batch_size=16, on_progress=None):
+        """Average both calibrated sentiment probabilities and sarcasm probabilities across members."""
+        n = len(texts)
+        avg = [[0.0] * len(LABELS) for _ in range(n)]
+        sarc_sum = [0.0] * n
+        sarc_w = 0.0
+        for idx, (member, w) in enumerate(zip(self.members, self.weights)):
+            sub_prog = (
+                (lambda frac, i=idx: on_progress((i + frac) / len(self.members)))
+                if on_progress else None
+            )
+            rows, sarc_rows = member.predict_with_sarcasm(texts, batch_size=batch_size, on_progress=sub_prog)
+            for r_i, row in enumerate(rows):
+                for c_i in range(len(LABELS)):
+                    avg[r_i][c_i] += w * row[c_i]
+            if sarc_rows is not None:
+                for r_i, sp in enumerate(sarc_rows):
+                    sarc_sum[r_i] += w * sp
+                sarc_w += w
+        sarc_out = [s / sarc_w for s in sarc_sum] if sarc_w > 0 else None
+        return avg, sarc_out
+
+    def is_cut_off(self, text):
+        return any(m.is_cut_off(text) for m in self.members)
+
+    def explain(self, text, probabilities, context=None):
+        """Leave-one-out word influence on the ensemble's predicted class."""
+        words = text.split()
+        explained = words[:MAX_EXPLAINED_WORDS]
+        if len(words) < 2:
+            return []
+        winner = max(range(len(LABELS)), key=lambda i: probabilities[i])
+        without = [" ".join(words[:i] + words[i + 1:]) for i in range(len(explained))]
+        return [(word, probabilities[winner] - row[winner])
+                for word, row in zip(explained, self.predict(without))]

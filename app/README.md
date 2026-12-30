@@ -1,73 +1,60 @@
-# Malay-English comment sentiment app
+# Malay-English Comment Sentiment App (Local Plain PyTorch)
 
-Classifies public comments in Malay, English or a mix as negative, neutral or positive, with
-optional post/topic context, calibrated probabilities, sarcasm warnings, and leave-one-out
-word-influence highlights.
+Classifies Malaysian Malay, English, and code-mixed comments as **negative**, **neutral**, or
+**positive**, with temperature-calibrated probabilities, live sarcasm warnings, and leave-one-out
+word-influence highlights — running locally on `http://localhost:8501` in plain PyTorch.
 
-On Streamlit Community Cloud, the app defaults to the zero-PyTorch **568M 5-State ONNX INT8
-`BGE-M3`** backend (`ttanhs/malay-english-sentiment-ensemble`, 569 MB external-data ONNX,
-~800 MB full-stack peak RAM, **75.5% Val acc / 0.736 F1** with post context), with automatic
-fallback to `ttanhs/malay-english-sentiment` (`tweet_model` + frozen sarcasm head + `T=1.24`).
+## How Local Model Auto-Detection Works
+- **50/50 Ensemble Mode (default when both folders exist):** If both `model/` (`tweet_model`, 278M)
+  and `model_xlmr_large/` (`xlmr_large_multitask`, 560M) contain `model.safetensors`, `app.py`
+  automatically loads `EnsembleSentimentModel` (**`71.45%` Locked Test Acc / `0.7139` F1 / `0.5395`
+  Sarcasm F1**).
+- **Single-Model Mode (fallback):** If only `model/` exists (or `SINGLE_MODEL_ONLY=1` is set),
+  `app.py` automatically loads `SentimentModel(model/)` (**`69.85%` Locked Test Acc / `0.6981` F1 /
+  `0.5107` Sarcasm F1**).
 
 ## Install
-Needs Python 3.12 or newer and an internet connection for the first install. No GPU is needed.
-In PowerShell, from the project folder:
+Needs Python 3.12+ and internet for the first install. No GPU is required (~5 GB free RAM for
+ensemble mode; ~2 GB for single-model mode). From the project root in PowerShell:
 
 ```powershell
-python -m venv "$HOME\sentiment-venv"
-& "$HOME\sentiment-venv\Scripts\python" -m pip install -r app\requirements.txt
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -r app\requirements.txt
 ```
 
-## Add the trained model (local run)
-For local PyTorch runs, run the download command in the main `README.md` so files go into `model/`
-next to `app` (`config.json`, `model.safetensors`, `tokenizer.json`, `tokenizer_config.json`,
-`results.json`, `preprocessing.py`, plus optional `sarcasm_head.safetensors` and `test_results.json`).
+## Download Model Weights (Public — No Login Needed)
+Run both commands from the project root to download the 50/50 plain-PyTorch ensemble (`1.10 GB` + `2.24 GB`):
 
-To run the hosted 5-state ONNX INT8 backend locally instead, set `ENSEMBLE_REPO`:
 ```powershell
-$env:ENSEMBLE_REPO = "ttanhs/malay-english-sentiment-ensemble"
-# Optional on machines with >= 4 GB free RAM to run the full 1.13B 2-model ensemble:
-# $env:ONNX_MODELS = "all"
+.\.venv\Scripts\hf download ttanhs/malay-english-sentiment --local-dir model
+.\.venv\Scripts\hf download csl1234/malay-english-sentiment-xlmr-large --local-dir model_xlmr_large
 ```
 
-## Run
+*(If you only download `model/`, the app automatically runs in fast single-model mode.)*
+
+## Run Locally
 ```powershell
-cd app
-& "$HOME\sentiment-venv\Scripts\python" -m streamlit run app.py --server.address localhost
+.\.venv\Scripts\streamlit run app\app.py --server.address localhost
 ```
-The app opens at http://localhost:8501. Press Ctrl+C to stop it. `--server.address localhost` means
-only your computer can open it.
-
-## Host it on Streamlit Community Cloud
-1. On https://share.streamlit.io, choose **Create app** and select this GitHub repository, its branch and
-   the file `app/app.py`.
-2. Open **Advanced settings**, choose Python 3.13/3.14, and enter this under **Secrets**:
-   ```toml
-   MODEL_REPO = "ttanhs/malay-english-sentiment"
-   ```
-   When `MODEL_REPO` is set on Streamlit Cloud, the app automatically loads the low-RAM external-data
-   5-state ONNX INT8 backend (`ttanhs/malay-english-sentiment-ensemble`, ~800 MB peak RAM) and falls
-   back to `MODEL_REPO` if unavailable (or if `DISABLE_ONNX_ENSEMBLE = "1"` is set).
-3. Deploy. First boot downloads the 569 MB ONNX INT8 weights in ~20–40 seconds.
-
-To use a private Hugging Face repository, also add `HF_TOKEN` with a read-only token under **Secrets**
-(never commit it into the repository).
+Open http://localhost:8501 in your browser. Press `Ctrl+C` to stop. `--server.address localhost`
+restricts access to your computer only.
 
 ## Test
+From the `app/` folder:
 ```powershell
-& "$HOME\sentiment-venv\Scripts\python" -m pytest
+..\.venv\Scripts\python -m pytest -v
 ```
-57 unit tests run automatically in GitHub Actions CI (`.github/workflows/tests.yml`). Tests that
-require a local `model/` folder are skipped until weights are downloaded.
+All 6 unit test modules run automatically in GitHub Actions CI (`.github/workflows/tests.yml`).
+End-to-end tests in `test_app.py` run automatically whenever `model/` is present and skip cleanly
+otherwise.
 
 ## Files
 | File | Purpose |
 |---|---|
-| `app.py` | Three-tab Streamlit UI, Altair charts, optional post context & sarcasm warnings |
-| `onnx_predictor.py` | Zero-PyTorch external-data ONNX INT8 5-state backend (`BGE-M3` / 2-model ensemble) |
-| `predictor.py` | PyTorch `SentimentModel` loader, temperature scaling, optional sarcasm head & XAI |
-| `download.py` | Downloads PyTorch model artifacts from Hugging Face Hub |
-| `inputs.py` | Checks comments and CSV files (Latin-script, length, row/column limits) |
-| `display.py` | XSS-safe word highlighting and formula-safe CSV export |
-| `preprocessing.py` | Text cleaning, identical to training |
-| `tests/` | 7 `pytest` modules covering normal, challenging, invalid, ONNX, and security inputs |
+| `app.py` | Three-tab Bloom Streamlit UI, calibrated confidence ring, sarcasm gauge & XAI |
+| `predictor.py` | Plain-PyTorch `SentimentModel` and `EnsembleSentimentModel` (50/50 averaging), calibration & XAI |
+| `download.py` | Optional Hugging Face Hub download helper |
+| `inputs.py` | Validates comments and CSV uploads (Latin-script, length, row/column limits) |
+| `display.py` | XSS-safe word highlighting and Excel-formula-safe CSV export |
+| `preprocessing.py` | Text cleaning, enforced identical to Notebook 02 training |
+| `tests/` | 6 `pytest` modules covering normal, challenging, invalid, calibration, sarcasm, ensemble & security cases |

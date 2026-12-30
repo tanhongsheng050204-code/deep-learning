@@ -48,5 +48,5 @@
       }
     ]
   },
-  "deployment_tradeoff": "Streamlit Cloud free tier has ~1 GB RAM (fits tweet_model 1.1 GB safely). Deploying xlmr_large_llrd (2.24 GB) or the 2-model ensemble (~3.35 GB) requires either Hugging Face Spaces (free 16 GB RAM CPU tier), ONNX INT8 quantization, or Knowledge Distillation into XLM-T."
+  "deployment_tradeoff": "tweet_model (1.1 GB, plus 6.3 KB frozen sarcasm head and T=1.24 calibration) is selected as the lightweight plain-PyTorch app checkpoint for fast local CPU inference (~1s/comment) and easy reproduction on standard student laptops, while xlmr_large_llrd (2.24 GB) and the 2-model ensemble (3.35 GB) remain documented as higher-capacity Round 3 scaling experiments."
 }

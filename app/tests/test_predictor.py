@@ -218,3 +218,33 @@ def test_optional_post_context_formatting_and_explain(tmp_path, monkeypatch):
     probs = m_ctx.predict([formatted])[0]
     influence = dict(m_ctx.explain("sangat bagus", probs, context="Banjir Taiping"))
     assert set(influence) == {"sangat", "bagus"}
+
+
+def test_ensemble_sentiment_model_averages_probs_sarcasm_and_explains(tmp_path, monkeypatch):
+    from safetensors.torch import save_file
+    from predictor import EnsembleSentimentModel
+
+    patch_transformers(monkeypatch)
+    m1 = make_model_dir(tmp_path / "m1")
+    m2 = make_model_dir(tmp_path / "m2")
+    res2 = json.loads((m2 / "results.json").read_text(encoding="utf-8"))
+    res2["temperature"] = 2.0
+    (m2 / "results.json").write_text(json.dumps(res2), encoding="utf-8")
+    for d in (m1, m2):
+        save_file(
+            {
+                "weight": torch.tensor([[-2.0, 0.0, 0.0, 0.0], [2.0, 0.0, 0.0, 0.0]]),
+                "bias": torch.tensor([0.0, 0.0]),
+            },
+            str(d / "sarcasm_head.safetensors"),
+        )
+
+    p1 = SentimentModel(m1).predict(["wah bagus"])[0]
+    p2 = SentimentModel(m2).predict(["wah bagus"])[0]
+    ens = EnsembleSentimentModel([m1, m2])
+    assert ens.is_ensemble and ens.has_sarcasm_head
+    probs, sarc = ens.predict_with_sarcasm(["wah bagus"])
+    assert probs[0] == pytest.approx([(a + b) / 2 for a, b in zip(p1, p2)], abs=1e-5)
+    assert sarc[0] > 0.8
+    influence = dict(ens.explain("wah bagus", probs[0]))
+    assert set(influence) == {"wah", "bagus"}

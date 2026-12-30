@@ -8,17 +8,17 @@ import pandas as pd
 import streamlit as st
 
 import display as _display_mod
-_display_mod = importlib.reload(_display_mod)  # ensure Streamlit Cloud hot-reload picks up display.py edits
+_display_mod = importlib.reload(_display_mod)  # ensure local reloads pick up display.py edits
 COLORS = _display_mod.COLORS
 highlighted_words = _display_mod.highlighted_words
 to_csv = _display_mod.to_csv
+from download import download_model
 from inputs import MAX_CHARACTERS, MAX_ROWS, InputError, check_comment, guess_comment_column, read_csv
-from onnx_predictor import LABELS, OnnxEnsembleModel, OnnxModelError, download_onnx_ensemble, resolve_model_tags
+from predictor import LABELS, EnsembleSentimentModel, ModelError, SentimentModel
 
 MODEL_DIR = Path(os.environ.get("MODEL_DIR", Path(__file__).resolve().parent.parent / "model"))
-ENSEMBLE_DIR = Path(os.environ.get("ENSEMBLE_DIR", Path(__file__).resolve().parent.parent / "model_ensemble"))
-DEFAULT_ENSEMBLE_REPO = "ttanhs/malay-english-sentiment-ensemble"
-CACHE_VERSION = "r4-onnx-v3"  # bump to invalidate @st.cache_resource on Streamlit Cloud hot-reload
+LARGE_MODEL_DIR = Path(os.environ.get("LARGE_MODEL_DIR", Path(__file__).resolve().parent.parent / "model_xlmr_large"))
+CACHE_VERSION = "r3-pytorch-ens-v2"  # bump to invalidate @st.cache_resource across reloads
 UNSURE_BELOW = 0.6  # below this, tell the user the model is not confident
 EXAMPLES = {
     "Sarcasm": "Wah bagus sangat, jalan baru siap dah berlubang",
@@ -26,13 +26,6 @@ EXAMPLES = {
     "Complaint": "Banjir lagi, longkang tersumbat tapi tak ada orang peduli",
     "Code-mixed": "Servis kat kaunter ok lah, but waiting time gila lama",
     "Question": "What time does the road open tomorrow?",
-}
-EXAMPLE_CONTEXTS = {
-    "Sarcasm": "Jalan raya baru diturap di Selangor",
-    "Gratitude": "Operasi menyelamat mangsa banjir di Johor",
-    "Complaint": "Hujan lebat melanda Shah Alam petang tadi",
-    "Code-mixed": "Pembaharuan pasport di pejabat imigresen",
-    "Question": "Penutupan jalan sementara sempena kerja pembaikan",
 }
 
 STYLE = """
@@ -482,71 +475,42 @@ button[data-baseweb="tab"][aria-selected="true"] {
 """
 
 
-@st.cache_resource(show_spinner="Loading 5-State ONNX INT8 model. This happens once.")
-def load_onnx_ensemble(folder, modified, model_tags, version=CACHE_VERSION):
-    return OnnxEnsembleModel(folder, model_tags=model_tags)
-
-
-@st.cache_resource(show_spinner="Downloading 5-State ONNX INT8 model (569 MB). This takes ~20–40 seconds.")
-def fetch_onnx_ensemble(repo, folder, model_tags, version=CACHE_VERSION):
-    download_onnx_ensemble(repo, folder, setting("HF_TOKEN"), model_tags=model_tags)
-
-
-@st.cache_resource(show_spinner="Loading the model. This happens once.")
-def load_model(folder, modified, version=CACHE_VERSION):  # `modified` & `version` reload when files/code change
-    from predictor import SentimentModel
-    return SentimentModel(folder)
+@st.cache_resource(show_spinner="Loading plain-PyTorch model(s). This happens once.")
+def load_model(folders, modified, version=CACHE_VERSION):  # `modified` & `version` reload when files/code change
+    if len(folders) > 1:
+        return EnsembleSentimentModel(folders)
+    return SentimentModel(folders[0])
 
 
 def setting(name):
-    """Reads a value from the hosting site's secrets, or from an environment variable."""
+    """Reads an optional configuration value from Streamlit secrets or environment variables."""
     try:
         return st.secrets.get(name) or os.environ.get(name)
-    except FileNotFoundError:  # no secrets file, which is normal on your own computer
+    except FileNotFoundError:  # normal on local runs without a secrets file
         return os.environ.get(name)
 
 
 @st.cache_resource(show_spinner="Downloading the model (1.1 GB). This can take a few minutes.")
 def fetch_model(repo, folder, version=CACHE_VERSION):
-    from download import download_model
     download_model(repo, folder, setting("HF_TOKEN"))
 
 
 def get_model():
-    # On hosted Streamlit Cloud (MODEL_REPO set & no explicit local MODEL_DIR override),
-    # default to our zero-Torch 5-state ONNX INT8 backend unless DISABLE_ONNX_ENSEMBLE is set.
-    explicit_local = bool(os.environ.get("MODEL_DIR"))
     repo = setting("MODEL_REPO")
-    ensemble_repo = setting("ENSEMBLE_REPO") or (
-        DEFAULT_ENSEMBLE_REPO if (repo and not explicit_local and not setting("DISABLE_ONNX_ENSEMBLE")) else None
-    )
-    if ensemble_repo:
-        try:
-            model_tags = resolve_model_tags(setting("ONNX_MODELS"))
-            fetch_onnx_ensemble(ensemble_repo, str(ENSEMBLE_DIR), model_tags, CACHE_VERSION)
-            mfile = ENSEMBLE_DIR / "ensemble_results.json"
-            return load_onnx_ensemble(
-                str(ENSEMBLE_DIR),
-                mfile.stat().st_mtime if mfile.exists() else 0,
-                model_tags,
-                CACHE_VERSION,
-            )
-        except OnnxModelError as error:
-            st.warning(f"Falling back to single XLM-T model ({error})")
-
-    from predictor import ModelError
     weights = MODEL_DIR / "model.safetensors"
-    sarc_head = MODEL_DIR / "sarcasm_head.safetensors"
-    res_file = MODEL_DIR / "results.json"
+    large_weights = LARGE_MODEL_DIR / "model.safetensors"
+    explicit_single = bool(os.environ.get("MODEL_DIR")) or bool(os.environ.get("SINGLE_MODEL_ONLY"))
     try:
-        if repo:
+        if repo and not weights.exists():
             fetch_model(repo, str(MODEL_DIR), CACHE_VERSION)
-        stamp = (
-            weights.stat().st_mtime if weights.exists() else 0,
-            sarc_head.stat().st_mtime if sarc_head.exists() else 0,
-            res_file.stat().st_mtime if res_file.exists() else 0,
+        use_ensemble = (not explicit_single) and weights.exists() and large_weights.exists()
+        folders = (str(MODEL_DIR), str(LARGE_MODEL_DIR)) if use_ensemble else (str(MODEL_DIR),)
+        stamp = tuple(
+            (Path(f) / name).stat().st_mtime if (Path(f) / name).exists() else 0
+            for f in folders
+            for name in ("model.safetensors", "sarcasm_head.safetensors", "results.json")
         )
-        return load_model(str(MODEL_DIR), stamp, CACHE_VERSION)
+        return load_model(folders, stamp, CACHE_VERSION)
     except ModelError as error:
         st.error(f"**The app has no usable model yet.** {error}")
         if not repo:
@@ -564,13 +528,12 @@ def render_diagnostic_stage(result, model):
     label, confidence = LABELS[best], probabilities[best]
     color = COLORS[label]
     temp = getattr(model, "temperature", 1.0)
-    used_ctx = result.get("used_context", False)
 
     conf_deg = max(0.0, min(1.0, confidence)) * 360.0
     sub_note = (
-        "Uncertain (&lt;60%) — read the comment carefully before relying on it."
+        "Low confidence (&lt;60%) — read the comment carefully before relying on it."
         if confidence < UNSURE_BELOW
-        else ("Context-aware calibrated prediction" if used_ctx else f"Calibrated prediction (T = {temp:.2f})")
+        else "Based on the words and phrasing in this comment"
     )
 
     p_neg, p_neu, p_pos = [max(0.0, min(1.0, p)) * 100 for p in probabilities]
@@ -585,9 +548,9 @@ def render_diagnostic_stage(result, model):
         hot_cls = " bm-sarc--hot" if is_hot else ""
         fill_color = "var(--bm-amber)" if is_hot else "var(--bm-neu)"
         if is_hot:
-            head_txt = f"<strong>Sarcasm likely ({sarc_prob:.0%}).</strong> Positive-sounding words in sarcastic comments are often meant as complaints."
+            head_txt = f"<strong>Sarcasm likely ({sarc_prob:.0%}).</strong> Positive-sounding words here may actually be a complaint."
         else:
-            head_txt = f"<strong>Low sarcasm signal ({sarc_prob:.0%}).</strong> No strong irony cue detected."
+            head_txt = f"<strong>Looks literal ({sarc_prob:.0%}).</strong> No strong sarcasm cue detected."
         sarc_html = f"""
         <div class="bm-sarc{hot_cls}">
           <div class="bm-sarc-head">
@@ -596,12 +559,11 @@ def render_diagnostic_stage(result, model):
           </div>
           <div class="bm-sarc-track">
             <div class="bm-sarc-fill" style="width: {sarc_pct:.1f}%; background: {fill_color};"></div>
-            <div class="bm-sarc-tick" style="left: {thresh_pct:.0f}%;" title="Trigger threshold ({sarc_threshold:.0%})"></div>
+            <div class="bm-sarc-tick" style="left: {thresh_pct:.0f}%;" title="Sarcasm warning threshold"></div>
           </div>
           <div class="bm-sarc-scale">
-            <span>Literal (0%)</span>
-            <span>Trigger ({sarc_threshold:.0%})</span>
-            <span>Sarcastic (100%)</span>
+            <span>Literal</span>
+            <span>Sarcastic</span>
           </div>
         </div>
         """
@@ -662,24 +624,22 @@ def render_diagnostic_stage(result, model):
             body_xai = (
                 marked
                 + f'<p style="margin:0.75rem 0 0; font-size:0.78rem; color: var(--bm-muted); line-height:1.5;">'
-                f'Shaded words pushed the model toward {html.escape(label)}; dashed words pushed against it. '
-                f'Numbers show the leave-one-out probability shift when each word is removed.</p>'
+                f'Shaded words pushed the result toward {html.escape(label)}; dashed words pushed against it.</p>'
             )
         else:
-            body_xai = '<p style="margin:0; font-size:0.88rem; color: var(--bm-muted);">No single word made a real difference to this result.</p>'
+            body_xai = '<p style="margin:0; font-size:0.88rem; color: var(--bm-muted);">No single word made a major difference to this result.</p>'
 
     st.html(f"""
     <div class="bm-card">
       <div class="bm-xai-head">
         <span class="bm-xai-title">Which words mattered</span>
-        <span class="bm-label">Leave-one-out influence</span>
       </div>
       {body_xai}
     </div>
     """)
 
     if influence:
-        with st.expander("See exact word influence table"):
+        with st.expander("See exact word numbers"):
             st.dataframe(
                 pd.DataFrame(influence, columns=["Word", "Influence"]),
                 hide_index=True,
@@ -706,7 +666,6 @@ def single_comment(model):
                         key=f"example_{name}",
                         on_click=lambda text=text, name=name: st.session_state.update(
                             comment=text,
-                            context="",
                             sample_name=name,
                             result=None,
                         ),
@@ -720,28 +679,9 @@ def single_comment(model):
                     placeholder="Contoh: jalan ni dah lama rosak, bila nak baiki?",
                     help=f"Malay, English, or code-mixed text (up to {MAX_CHARACTERS:,} characters).",
                 )
-                context = ""
-                if getattr(model, "supports_context", False):
-                    context = st.text_input(
-                        "Post or topic context (optional)",
-                        key="context",
-                        placeholder="e.g. Jalan raya baru diturap di Selangor",
-                        help="Optional post caption or topic — helps on short replies and sarcasm.",
-                    )
                 submitted = st.form_submit_button("Check sentiment", type="primary", use_container_width=True)
 
-            if getattr(model, "supports_context", False):
-                sample_key = st.session_state.get("sample_name")
-                if sample_key and sample_key in EXAMPLE_CONTEXTS:
-                    ctx_hint = EXAMPLE_CONTEXTS[sample_key]
-                    st.button(
-                        "Use sample post context",
-                        key="fill_sample_ctx",
-                        on_click=lambda c=ctx_hint: st.session_state.update(context=c),
-                    )
-
-            temp = getattr(model, "temperature", 1.0)
-            st.caption(f"Calibrated 5-state inference (T = {temp:.2f}). Up to {MAX_CHARACTERS:,} characters.")
+            st.caption(f"Up to {MAX_CHARACTERS:,} characters. Malay, English, or code-mixed text.")
 
     if submitted:
         st.session_state.result = None
@@ -751,22 +691,16 @@ def single_comment(model):
             with right:
                 st.error(str(error))
             return
-        model_input = model.format_with_context(text, context=context) if hasattr(model, "format_with_context") else text
         with right:
             with st.spinner("Reading the comment and measuring word influence..."):
-                probabilities_batch, sarc_batch = model.predict_with_sarcasm([model_input])
+                probabilities_batch, sarc_batch = model.predict_with_sarcasm([text])
                 probabilities = probabilities_batch[0]
                 st.session_state.result = {
                     "probabilities": probabilities,
                     "sarcasm_probability": sarc_batch[0] if sarc_batch is not None else None,
                     "sarcasm_threshold": getattr(model, "sarcasm_threshold", 0.5),
-                    "cut_off": model.is_cut_off(model_input),
-                    "used_context": bool(getattr(model, "supports_context", False) and context.strip()),
-                    "influence": (
-                        model.explain(text, probabilities, context=context)
-                        if getattr(model, "supports_context", False)
-                        else model.explain(text, probabilities)
-                    ),
+                    "cut_off": model.is_cut_off(text),
+                    "influence": model.explain(text, probabilities),
                 }
 
     with right:
@@ -775,28 +709,25 @@ def single_comment(model):
         else:
             st.html("""
             <div class="bm-card bm-empty">
-              <div class="bm-label" style="margin-bottom: 0.45rem;">Diagnostic stage</div>
-              <h3>Ready to inspect a comment</h3>
+              <h3>Ready to check a comment</h3>
               <p>
                 Pick a sample on the left or paste any Malay, English, or code-mixed comment, then press
-                <strong>Check sentiment</strong>. You will see calibrated class probabilities, a live sarcasm
-                thermometer, and word-by-word attribution scores right here.
+                <strong>Check sentiment</strong>. You will see the sentiment result, a sarcasm check, and
+                which words mattered most right here.
               </p>
             </div>
             """)
 
 
-def classify_table(model, comments, contexts=None):
+def classify_table(model, comments):
     """One row per comment. Unusable comments are kept, with the reason."""
     rows, usable = [], []
-    ctx_iter = contexts if contexts is not None else [None] * len(comments)
-    for comment, ctx in zip(comments, ctx_iter):
+    for comment in comments:
         row = {"comment": comment, "sentiment": "skipped", "confidence": None,
                **{label: None for label in LABELS}, "note": ""}
         try:
             cleaned = check_comment(comment)
-            formatted = model.format_with_context(cleaned, context=ctx) if hasattr(model, "format_with_context") else cleaned
-            usable.append((row, formatted))
+            usable.append((row, cleaned))
         except InputError as error:
             row["note"] = str(error)
         rows.append(row)
@@ -836,23 +767,13 @@ def many_comments(model):
         st.error(str(error))
         return
 
-    c1, c2 = st.columns(2)
-    with c1:
-        column = st.selectbox("Which column holds the comments?", table.columns,
-                              index=guess_comment_column(table.columns))
-    context_column = None
-    with c2:
-        if getattr(model, "supports_context", False):
-            ctx_options = ["(None — comment only)", *table.columns]
-            picked_ctx = st.selectbox("Optional post / topic context column", ctx_options, index=0)
-            if picked_ctx != ctx_options[0]:
-                context_column = picked_ctx
+    column = st.selectbox("Which column holds the comments?", table.columns,
+                          index=guess_comment_column(table.columns))
     # st.text, not st.caption: an uploaded comment must not be shown as Markdown links or images.
     st.text(f"First comment: {str(table[column].iloc[0])[:150] or '(empty)'}")
-    source = (upload.file_id, column, context_column)
+    source = (upload.file_id, column)
     if st.button(f"Check {len(table):,} comments", type="primary"):
-        ctx_series = table[context_column] if context_column else None
-        st.session_state.table = (source, classify_table(model, table[column], contexts=ctx_series))
+        st.session_state.table = (source, classify_table(model, table[column]))
     saved_source, results = st.session_state.get("table", (None, None))
     if saved_source != source:  # nothing yet, or results from another file or column
         return
@@ -896,104 +817,78 @@ def about(model):
     test = model.test_results
     macro_f1 = test["macro_f1"] if test else best["val_macro_f1"]
     accuracy = test["accuracy"] if test else best["val_accuracy"]
-    val_post_acc = model.results.get("val_post_accuracy", best["val_accuracy"])
-    val_post_f1 = model.results.get("val_post_macro_f1", best["val_macro_f1"])
-    val_cmt_acc = model.results.get("val_comment_accuracy")
+    test_count = test["comments"] if test and "comments" in test else 816
 
-    val_sub = f"{val_post_f1:.3f} macro-F1" + (f" ({val_cmt_acc:.1%} bare)" if val_cmt_acc else "")
     st.html(f"""
     <div class="bm-kpi-grid">
       <div class="bm-kpi">
-        <div class="bm-label">Live model validation (n = 828)</div>
-        <div class="bm-kpi-val" style="color: var(--bm-accent);">{val_post_acc:.1%}</div>
-        <div class="bm-kpi-sub">{val_sub}</div>
+        <div class="bm-label">Tested accuracy</div>
+        <div class="bm-kpi-val" style="color: var(--bm-accent);">{accuracy:.1%}</div>
+        <div class="bm-kpi-sub">Checked on {test_count:,} unseen comments</div>
       </div>
       <div class="bm-kpi">
-        <div class="bm-label">Locked held-out test (46 unseen posts)</div>
-        <div class="bm-kpi-val" style="color: var(--bm-ink);">{accuracy:.1%}</div>
-        <div class="bm-kpi-sub">{macro_f1:.3f} macro-F1 (70.3% with 2-model ensemble)</div>
+        <div class="bm-label">Languages supported</div>
+        <div class="bm-kpi-val" style="color: var(--bm-ink); font-size: 1.45rem; padding-top: 0.35rem;">Malay, English &amp; Manglish</div>
+        <div class="bm-kpi-sub">Standard Latin script comments</div>
       </div>
       <div class="bm-kpi">
-        <div class="bm-label">Round 4 A100 4-family ceiling</div>
-        <div class="bm-kpi-val" style="color: var(--bm-pos);">78.5%</div>
-        <div class="bm-kpi-sub">0.768 macro-F1 (84.2% clean subset)</div>
+        <div class="bm-label">Privacy &amp; hosting</div>
+        <div class="bm-kpi-val" style="color: var(--bm-pos); font-size: 1.65rem; padding-top: 0.25rem;">100% Local</div>
+        <div class="bm-kpi-sub">Runs on this computer, nothing stored</div>
       </div>
     </div>
     """)
-
-    extras = []
-    if getattr(model, "has_sarcasm_head", False):
-        extras.append("sarcasm warning active")
-    if getattr(model, "supports_context", False):
-        extras.append("optional post context supported")
-    temp = getattr(model, "temperature", 1.0)
-    if abs(temp - 1.0) > 1e-3:
-        extras.append(f"temperature calibrated (T={temp:.2f})")
-    extra_text = f" ({', '.join(extras)})" if extras else ""
-    st.caption(f"Active model: {config['name']}, fine-tuned from {config['model']}{extra_text}.")
-
-    with st.container(border=True):
-        st.markdown("**Research & deployment progression (Rounds 1–4, exact NB02 split)**")
-        st.dataframe(
-            pd.DataFrame([
-                {"Tier": "Round 1 Baseline (mDistilBERT)", "Val Acc": "66.4%", "Val Macro-F1": "0.632", "Size": "0.54 GB"},
-                {"Tier": "Round 1 Deployed (XLM-T)", "Val Acc": "71.7%", "Val Macro-F1": "0.698", "Size": "1.10 GB"},
-                {"Tier": "Round 3 A100 Ensemble (XLM-T + XLM-R-Large)", "Val Acc": "76.0%", "Val Macro-F1": "0.740", "Size": "3.35 GB"},
-                {"Tier": "Round 4 Distilled XLM-T Student (Multi-view)", "Val Acc": "74.5%", "Val Macro-F1": "0.730", "Size": "1.10 GB"},
-                {"Tier": "Live App: 568M 5-State BGE-M3 (ONNX INT8)", "Val Acc": "75.5%", "Val Macro-F1": "0.736", "Size": "0.57 GB"},
-                {"Tier": "2-Model 5-State ONNX INT8 Ensemble (4+ GB RAM)", "Val Acc": "77.1%", "Val Macro-F1": "0.754", "Size": "1.13 GB"},
-                {"Tier": "Round 4 4-Family Teacher Ensemble (Comment-only)", "Val Acc": "77.2%", "Val Macro-F1": "0.749", "Size": "~23.4B"},
-                {"Tier": "Round 4 4-Family Teacher Ensemble (Context-aware)", "Val Acc": "78.5%", "Val Macro-F1": "0.768", "Size": "~23.4B"},
-                {"Tier": "Round 4 Clean-Subset Bayes Ceiling (excl. 6.6% label noise)", "Val Acc": "84.2%", "Val Macro-F1": "—", "Size": "~23.4B"},
-            ]),
-            hide_index=True,
-            width="stretch",
-        )
 
     c1, c2 = st.columns(2, gap="large")
     with c1:
         with st.container(border=True):
             st.markdown("**What it can get wrong**")
             st.markdown("""
-- **Sarcasm:** praise meant as a complaint can still be hard without thread context; always check the sarcasm gauge.
-- **Emojis:** carry little meaning here because emojis were damaged into `??` in the published Zenodo dataset.
-- **Domain scope:** trained on Latin-script Malay and English comments about Malaysian public security (floods, roads, scams, economy).
-- **Confidence is not proof:** a model can be confident and wrong.
+- **Sarcasm:** praise meant as a complaint can still be hard; always check the sarcasm warning.
+- **Emojis:** carry little meaning here because emojis were damaged into `??` in the training dataset.
+- **Topic scope:** trained on Malaysian public security comments (floods, roads, scams, economy).
+- **Confidence is not proof:** a high score can still be wrong.
 """)
     with c2:
         with st.container(border=True):
             st.markdown("**Use it responsibly**")
             st.markdown("""
-- Use it to observe aggregate public sentiment patterns, not to judge, report, or penalise individuals.
-- Have a human review the underlying comments before making operational or policy decisions.
-- Do not paste private or identifying personal data. Comments sent to this web link are processed in memory and not stored.
+- Use it to observe overall public sentiment trends, not to judge or penalise individuals.
+- Have a person review the actual comments before making operational or policy decisions.
+- Do not paste private or identifying personal data. Comments entered here stay on your computer and are not stored.
 """)
+
+    with st.expander("Technical details (for reviewers)"):
+        st.caption(
+            f"Active backend: {config['name']} ({config['model']}) — "
+            f"Locked test accuracy {accuracy:.1%}, Macro-F1 {macro_f1:.3f}."
+        )
+        st.dataframe(
+            pd.DataFrame([
+                {"Stage": "Baseline (mDistilBERT)", "Val Acc / F1": "66.4% / 0.632", "Test Acc / F1": "—", "Sarcasm Test F1": "—"},
+                {"Stage": "XLM-T (tweet_model + Sarcasm Head)", "Val Acc / F1": "71.7% / 0.698", "Test Acc / F1": "69.9% / 0.698", "Sarcasm Test F1": "0.511"},
+                {"Stage": "XLM-R-Large Multi-Task (560M)", "Val Acc / F1": "75.7% / 0.739", "Test Acc / F1": "70.1% / 0.701", "Sarcasm Test F1": "0.506"},
+                {"Stage": "50/50 Ensemble (XLM-T + XLM-R-Large)", "Val Acc / F1": "74.3% / 0.724", "Test Acc / F1": "71.5% / 0.714", "Sarcasm Test F1": "0.540"},
+            ]),
+            hide_index=True,
+            width="stretch",
+        )
     st.caption("Training data: Md Suhaimin and Ahmad Hijazi, 2024, Zenodo, doi:10.5281/zenodo.11642494 (CC BY 4.0).")
 
 
-st.set_page_config("Malay-English Sentiment Workbench", page_icon=":material/forum:", layout="wide")
+st.set_page_config("Malay-English Sentiment", page_icon=":material/forum:", layout="wide")
 st.html(STYLE)
 sentiment_model = get_model()
 
-if getattr(sentiment_model, "supports_context", False):
-    active_tags = getattr(sentiment_model, "active_tags", ())
-    chip_name = "1.13B Ensemble" if len(active_tags) > 1 else "568M BGE-M3"
-    chip_tag = "ONNX INT8"
-    chip_sub = "Post context & sarcasm active"
-else:
-    chip_name = "278M XLM-T"
-    chip_tag = "PyTorch"
-    chip_sub = "Calibrated baseline model"
-
-st.html(f"""
+st.html("""
 <header class="bm-header">
   <div>
     <h1 class="bm-title">Malay–English sentiment</h1>
-    <p class="bm-subtitle">Sort public comments in Malay, English, or code-mixed text with sarcasm detection and word-level attribution.</p>
+    <p class="bm-subtitle">Check whether a Malay, English, or code-mixed comment sounds negative, neutral, or positive.</p>
   </div>
   <div class="bm-badge-col">
-    <div class="bm-badge"><span>{chip_name}</span><code>{chip_tag}</code></div>
-    <span class="bm-badge-sub">{chip_sub}</span>
+    <div class="bm-badge"><span>Local mode</span><code>Offline</code></div>
+    <span class="bm-badge-sub">Running on this computer</span>
   </div>
 </header>
 """)

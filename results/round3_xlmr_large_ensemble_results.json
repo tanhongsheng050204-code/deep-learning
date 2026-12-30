@@ -1,0 +1,140 @@
+{
+  "hardware": "Google Colab Tesla T4",
+  "split": {
+    "train": 8175,
+    "val": 828,
+    "test": 816,
+    "sklearn": "1.6.1"
+  },
+  "xlmr_large_multitask": {
+    "best_epoch": 2,
+    "temperature": 1.2,
+    "val_accuracy": 0.7572,
+    "val_macro_f1": 0.7387,
+    "val_gain_vs_tweet_ci": [
+      0.0055,
+      0.0765
+    ],
+    "val_sarcasm_f1": 0.6015,
+    "val_ece_before": 0.0305,
+    "val_ece_after": 0.0441,
+    "test_accuracy": 0.701,
+    "test_macro_f1": 0.7007,
+    "test_macro_f1_ci": [
+      0.6709,
+      0.7274
+    ],
+    "test_gain_vs_tweet_ci": [
+      -0.02,
+      0.0262
+    ],
+    "test_sarcasm_f1": 0.5056,
+    "test_ece_before": 0.03,
+    "test_ece_after": 0.0268,
+    "history": [
+      {
+        "epoch": 1,
+        "train_loss": 0.9815,
+        "val_loss": 0.7035,
+        "val_accuracy": 0.7198,
+        "val_macro_f1": 0.6921,
+        "val_sarcasm_f1": 0.5758,
+        "seconds": 232.2
+      },
+      {
+        "epoch": 2,
+        "train_loss": 0.766,
+        "val_loss": 0.6193,
+        "val_accuracy": 0.7572,
+        "val_macro_f1": 0.7387,
+        "val_sarcasm_f1": 0.6015,
+        "seconds": 232.0
+      },
+      {
+        "epoch": 3,
+        "train_loss": 0.6719,
+        "val_loss": 0.6183,
+        "val_accuracy": 0.7391,
+        "val_macro_f1": 0.7187,
+        "val_sarcasm_f1": 0.6233,
+        "seconds": 234.7
+      }
+    ]
+  },
+  "ensemble_2model_50_50": {
+    "members": [
+      "tweet_model (278M XLM-T, T=1.24)",
+      "xlmr_large_multitask (560M XLM-R-Large)"
+    ],
+    "weights": [
+      0.5,
+      0.5
+    ],
+    "val_accuracy": 0.7428,
+    "val_macro_f1": 0.7242,
+    "val_macro_f1_ci": [
+      0.6883,
+      0.7559
+    ],
+    "val_gain_vs_tweet_ci": [
+      0.0053,
+      0.0461
+    ],
+    "val_sarcasm_f1": 0.6047,
+    "val_ece": 0.0407,
+    "test_accuracy": 0.7145,
+    "test_macro_f1": 0.7139,
+    "test_macro_f1_ci": [
+      0.679,
+      0.741
+    ],
+    "test_gain_vs_tweet_ci": [
+      -0.0021,
+      0.0338
+    ],
+    "test_sarcasm_f1": 0.5395,
+    "test_ece": 0.0367,
+    "test_per_class": {
+      "negative": {
+        "precision": 0.6977,
+        "recall": 0.7595,
+        "f1-score": 0.7273,
+        "support": 316.0
+      },
+      "neutral": {
+        "precision": 0.685,
+        "recall": 0.6744,
+        "f1-score": 0.6797,
+        "support": 258.0
+      },
+      "positive": {
+        "precision": 0.7752,
+        "recall": 0.6983,
+        "f1-score": 0.7348,
+        "support": 242.0
+      }
+    },
+    "test_subgroups": {
+      "Malay": {
+        "count": 515,
+        "accuracy": 0.7204
+      },
+      "Code-mixed": {
+        "count": 235,
+        "accuracy": 0.7106
+      },
+      "English": {
+        "count": 66,
+        "accuracy": 0.6818
+      },
+      "Non-sarcastic": {
+        "count": 667,
+        "accuracy": 0.7196
+      },
+      "Sarcastic": {
+        "count": 149,
+        "accuracy": 0.6913
+      }
+    }
+  }
+}

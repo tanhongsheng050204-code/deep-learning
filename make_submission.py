@@ -8,7 +8,6 @@ FILES = [
     "README.md",
     "download_data.py",
     "train_multitask_colab.py",
-    "train_round4_a100.py",
     "notebooks/02_malay_english_baseline.ipynb",
     "notebooks/03_final_test.ipynb",
     "notebooks/04_improve_model.ipynb",
