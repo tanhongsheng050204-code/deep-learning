@@ -7,33 +7,41 @@ Classifies Malaysian Malay, English, and code-mixed ("Manglish") public security
 ## System Architecture
 
 ```mermaid
-flowchart TD
-    U["User Input: Single Comment or Batch CSV"] --> V["1. Validation & Shared Cleaning (inputs.py + preprocessing.py)
-    Rejects empty, >2,000 chars, emoji/link-only, or non-Latin text
-    Normalises URLs -> http, @mentions -> @user, emojis -> ??"]
+flowchart LR
+    subgraph Input["1. Input"]
+        I1["Single Comment"]
+        I2["Batch CSV"]
+    end
 
-    V --> A["2A. Model A: XLM-T (tweet_model, 278M)
-    12-layer Transformer pretrained on 198M tweets
-    3-class Sentiment + 6.3 KB Frozen Sarcasm Head
-    Temperature Scaling T = 1.24"]
-    V --> B["2B. Model B: XLM-R-Large Multi-Task (560M)
-    24-layer Transformer fine-tuned with LLRD
-    Joint 3-class Sentiment + 8.3 KB Sarcasm Head
-    Temperature Scaling T = 1.20"]
+    subgraph Prep["2. Preprocessing"]
+        P1["Input Validation"] --> P2["Text Cleaning"]
+    end
 
-    A --> E["3. Plain-PyTorch 50/50 Probability Averaging (EnsembleSentimentModel)
-    Sentiment = 0.5 x P_A + 0.5 x P_B (71.5% Locked Test Acc / 0.714 Macro-F1)
-    Sarcasm = 0.5 x S_A + 0.5 x S_B (0.540 Test Sarcasm F1 / 0.037 ECE)"]
-    B --> E
+    subgraph Models["3. Local PyTorch Models"]
+        direction TB
+        M1["XLM-T 278M (Tweets) + Sarcasm Head"]
+        M2["XLM-R-Large 560M (Multi-Task) + Sarcasm Head"]
+    end
 
-    E --> O1["4A. Single-Comment View (localhost:8501)
-    Verdict + Confidence Ring (<60% low-conf alert)
-    Live Sarcasm Gauge (triggers at >=50%)
-    Leave-One-Out Word Highlights (XSS-safe XAI)"]
-    E --> O2["4B. Batch CSV & Offline Reliability
-    Up to 1,000 rows + sarcasm column + filter pills
-    Excel formula-injection neutralised on export
-    100% local CPU inference (auto-fallback to single XLM-T)"]
+    subgraph Fusion["4. Ensemble"]
+        F1["50/50 Probability Average"]
+    end
+
+    subgraph Output["5. Local UI (localhost:8501)"]
+        O1["Sentiment & Confidence"]
+        O2["Sarcasm Warning"]
+        O3["Word Highlights (XAI)"]
+    end
+
+    I1 --> P1
+    I2 --> P1
+    P2 --> M1
+    P2 --> M2
+    M1 --> F1
+    M2 --> F1
+    F1 --> O1
+    F1 --> O2
+    F1 --> O3
 ```
 
 *(A high-resolution export for slides and the Word report is also saved at `results/figures/system_architecture.png`, alongside the end-to-end training pipeline at `results/figures/pipeline_architecture.png`.)*
