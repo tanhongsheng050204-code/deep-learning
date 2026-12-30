@@ -178,6 +178,9 @@ $$\Delta_i = P(y^* \mid x) - P(y^* \mid x_{-i})$$
 
 Positive $\Delta_i$ shades $w_i$ toward $y^*$; negative $\Delta_i$ marks $w_i$ with a dashed underline opposing $y^*$.
 
+![Local 50/50 plain-PyTorch system architecture](../results/figures/system_architecture.png)  
+**Figure 3b:** Runtime inference architecture of the local plain-PyTorch 50/50 ensemble (`tweet_model` + `xlmr_large_multitask`), calibration, sarcasm warning gauge, and word-level XAI.
+
 **Table 8:** Local plain-PyTorch Streamlit application architecture, security controls, and test coverage (`app/`)
 
 | Module | Core Responsibility & Security / Reliability Controls |

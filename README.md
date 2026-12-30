@@ -4,47 +4,56 @@ Classifies Malaysian Malay, English, and code-mixed ("Manglish") public security
 
 ---
 
-## System Architecture (Plain English)
+## System Architecture
 
-```text
-  User Comment (Malay / English / Manglish)
-                     │
-                     ▼
-        [1] Validation & Cleaning (inputs.py + preprocessing.py)
-            • Rejects empty, >2,000 chars, emoji/link-only, or non-Latin text
-            • Normalises URLs → "http", @mentions → "@user", emojis → "??"
-              (guaranteed identical to Notebook 02 training)
-                     │
-         ┌───────────┴───────────┐
-         ▼                       ▼
-  [2a] Model A: XLM-T     [2b] Model B: XLM-R-Large Multi-Task
-  (tweet_model, 278M)     (xlmr_large_multitask, 560M)
-  • 12-layer Transformer  • 24-layer Transformer (LLRD fine-tuned)
-  • Pretrained on 198M    • Pretrained on 2.5 TB multilingual web
-    real tweets (slang)     (deeper syntax & English/code-mix)
-  • Sentiment head (3)    • Sentiment head (3) + Sarcasm head (2)
-  • Frozen Sarcasm (2)      trained jointly (multi-task loss)
-  • Temp Scaling T=1.24   • Temp Scaling T=1.20
-         │                       │
-         └───────────┬───────────┘
-                     ▼
-        [3] 50/50 Probability Averaging (EnsembleSentimentModel)
-            • Sentiment = 0.5 × P_A(sentiment) + 0.5 × P_B(sentiment)
-            • Sarcasm   = 0.5 × P_A(sarcasm)   + 0.5 × P_B(sarcasm)
-                     │
-                     ▼
-        [4] Local Streamlit Workbench (http://localhost:8501)
-            • Predicted class + calibrated confidence ring
-            • Live "Sarcasm likely" warning gauge (threshold 50%)
-            • Leave-one-out XAI ("Which words mattered")
-            • Batch CSV upload (up to 1,000 rows, Excel-formula safe)
+```mermaid
+flowchart TD
+    U["User Input: Single Comment or Batch CSV"] --> V["1. Validation & Shared Cleaning (inputs.py + preprocessing.py)
+    Rejects empty, >2,000 chars, emoji/link-only, or non-Latin text
+    Normalises URLs -> http, @mentions -> @user, emojis -> ??"]
+
+    V --> A["2A. Model A: XLM-T (tweet_model, 278M)
+    12-layer Transformer pretrained on 198M tweets
+    3-class Sentiment + 6.3 KB Frozen Sarcasm Head
+    Temperature Scaling T = 1.24"]
+    V --> B["2B. Model B: XLM-R-Large Multi-Task (560M)
+    24-layer Transformer fine-tuned with LLRD
+    Joint 3-class Sentiment + 8.3 KB Sarcasm Head
+    Temperature Scaling T = 1.20"]
+
+    A --> E["3. Plain-PyTorch 50/50 Probability Averaging (EnsembleSentimentModel)
+    Sentiment = 0.5 x P_A + 0.5 x P_B (71.5% Locked Test Acc / 0.714 Macro-F1)
+    Sarcasm = 0.5 x S_A + 0.5 x S_B (0.540 Test Sarcasm F1 / 0.037 ECE)"]
+    B --> E
+
+    E --> O1["4A. Single-Comment View (localhost:8501)
+    Verdict + Confidence Ring (<60% low-conf alert)
+    Live Sarcasm Gauge (triggers at >=50%)
+    Leave-One-Out Word Highlights (XSS-safe XAI)"]
+    E --> O2["4B. Batch CSV & Offline Reliability
+    Up to 1,000 rows + sarcasm column + filter pills
+    Excel formula-injection neutralised on export
+    100% local CPU inference (auto-fallback to single XLM-T)"]
 ```
 
-### Why this architecture? (4 simple ideas, zero exotic tricks)
-1. **Leak-free Post-Grouped Split:** All 9,819 cleaned comments across 493 posts are grouped by `post` (`StratifiedGroupKFold`, `8,175` train / `828` val / `816` locked test, pinned `scikit-learn==1.6.1`) so replies under the same post never leak across splits.
-2. **Multi-Task Sarcasm Head:** Instead of only predicting sentiment, each model has a tiny linear head (`nn.Linear(hidden, 2)`, 6–8 KB) on top of its `[CLS]` sentence vector that outputs `P(sarcastic)` — warning users when positive surface words (*"Wah bagus sangat, jalan baru siap dah berlubang"*) hide a complaint.
-3. **Temperature Scaling (`T`):** Dividing logits by a single scalar `T` fitted on validation (`T = 1.24` for XLM-T, `T = 1.20` for XLM-R-Large) softens overconfident errors without changing predictions (cutting Locked Test ECE to **`0.0367`**).
-4. **Plain-PyTorch 50/50 Ensembling:** Combining our Twitter-pretrained 278M model (`tweet_model`) with our deeper 560M multilingual model (`xlmr_large_multitask`) reduces variance and outperforms **both** single models on unseen held-out test posts for **both Sentiment (`71.45%` / `0.7139` F1) and Sarcasm (`0.5395` F1)** — running locally in plain PyTorch with zero quantization or cloud RAM limits.
+*(A high-resolution export for slides and the Word report is also saved at `results/figures/system_architecture.png`, alongside the end-to-end training pipeline at `results/figures/pipeline_architecture.png`.)*
+
+### How Each Stage Works (Plain-English Walkthrough)
+
+1. **Input Validation & Train/Serve Parity (`app/inputs.py` + `app/preprocessing.py`):**
+   - Every comment is checked before touching the neural network: empty strings, emoji/link-only inputs, comments over `2,000` characters, or non-Latin scripts (e.g., Chinese) raise a clean `InputError` instead of producing a silent wrong guess.
+   - Valid comments pass through `clean_text()` (URLs → `http`, `@mentions` → `@user`, Unicode emojis → `??` to match Zenodo's published CSV encoding, while keeping slang and casing intact). On startup, `SentimentModel` verifies that `model/preprocessing.py` matches `app/preprocessing.py` word-for-word so training and inference can never drift.
+2. **Two Complementary Plain-PyTorch Transformers (`app/predictor.py`):**
+   - **Model A (`tweet_model`, 278M parameters, 12 layers):** Fine-tuned from `cardiffnlp/twitter-xlm-roberta-base`, which was pretrained on **198 million real tweets** — giving it a strong grasp of informal Malaysian social-media slang and abbreviations (*tak*, *xckp*, *sgt*, *diorg*). A tiny **6.3 KB linear sarcasm head** (`nn.Linear(768, 2)`) sits on top of its `[CLS]` embedding (`0.511` Locked Test Sarcasm F1).
+   - **Model B (`xlmr_large_multitask`, 560M parameters, 24 layers):** Fine-tuned from `FacebookAI/xlm-roberta-large` using Layer-wise Learning Rate Decay (LLRD) and a **multi-task loss** (`sentiment_loss + 0.35 × sarcasm_loss`) that trains its 3-class sentiment head and **8.3 KB sarcasm head** (`nn.Linear(1024, 2)`) jointly. Its 2× deeper encoder lifts validation performance to **`75.7%` / `0.739` F1** and improves English test accuracy by `+6.1%`.
+3. **Post-Hoc Temperature Scaling (`T = 1.24` & `T = 1.20`):**
+   - Deep neural networks are often overconfident on ambiguous or sarcastic comments. Dividing each model's raw logits by a single scalar `T` fitted strictly on the validation set (`n = 828`) softens overconfident errors without changing argmax predictions, reducing Expected Calibration Error (ECE) on the locked test set to **`0.0367`**.
+4. **50/50 Probability Averaging (`EnsembleSentimentModel`):**
+   - Both calibrated probability distributions and both sarcasm scores are averaged equally (`0.5 × Model A + 0.5 × Model B`). Because the two models come from different pretraining scales and domains (tweets vs. 2.5 TB multilingual web), averaging reduces variance and beats **both** single models on the unseen locked test set (`n = 816`, 46 unseen posts) for **both Sentiment (`71.45%` Acc / `0.7139` F1) and Sarcasm (`0.5395` F1)**.
+5. **Local Offline Workbench & Explainability (`app/app.py`, `app/display.py`):**
+   - Runs 100% locally on `http://localhost:8501` in plain PyTorch (no cloud server, no external API, no data stored).
+   - Displays the predicted class, confidence ring (flagging `<60%` as low confidence), live **`Sarcasm likely`** gauge (`≥50%`), and **leave-one-out word highlights** (removing each word in turn to measure how much it pushed the prediction, with HTML escaping against XSS and apostrophe neutralisation against Excel CSV formula injection).
+   - If only `model/` is present on disk, `app.py` automatically falls back to single-model `tweet_model` mode without errors.
 
 ---
 
